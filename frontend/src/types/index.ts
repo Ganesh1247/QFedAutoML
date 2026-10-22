@@ -67,6 +67,7 @@ export interface PredictionResult {
   prediction: number
   predicted_label: string
   probabilities: number[]
+  class_probabilities?: Record<string, number>
   class_breakdown?: { label: string; probability: number }[]
   confidence_score: number
   latency_ms: number

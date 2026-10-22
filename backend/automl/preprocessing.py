@@ -51,6 +51,21 @@ class TabularPreprocessor:
         return self.scaler.transform(X)
 
 
+# Global singleton of the fitted preprocessor for inference synchronization
+_ACTIVE_PREPROCESSOR: TabularPreprocessor | None = None
+
+
+def get_active_preprocessor() -> TabularPreprocessor | None:
+    """Return the currently fitted TabularPreprocessor for live feature normalization."""
+    return _ACTIVE_PREPROCESSOR
+
+
+def clear_active_preprocessor() -> None:
+    """Clear active preprocessor on dataset swap or reset."""
+    global _ACTIVE_PREPROCESSOR
+    _ACTIVE_PREPROCESSOR = None
+
+
 def load_starter_tabular_dataset(
     dataset_name: str = "breast_cancer",
     test_size: float = 0.2,
@@ -74,22 +89,48 @@ def load_starter_tabular_dataset(
                 target_col = registry["target_column"]
                 feature_cols = registry["feature_columns"]
                 X = df[feature_cols].values.astype(np.float64)
-                y = df[target_col].values.astype(int)
+
+                # Decode target: handle categorical string labels (e.g. 'drizzle', 'rain', 'sun')
+                y_series = df[target_col]
+                if not pd.api.types.is_numeric_dtype(y_series) or registry.get("class_labels"):
+                    class_labels = registry.get("class_labels", [])
+                    if class_labels:
+                        label_map = {lbl: idx for idx, lbl in enumerate(class_labels)}
+                        y = y_series.astype(str).map(label_map).fillna(0).values.astype(int)
+                    else:
+                        unique_classes = sorted(y_series.dropna().unique())
+                        label_map = {lbl: idx for idx, lbl in enumerate(unique_classes)}
+                        y = y_series.map(label_map).fillna(0).values.astype(int)
+                else:
+                    y = y_series.values.astype(int)
+
                 feature_names = feature_cols
                 target_name = target_col
-                # Fall through to split/scale below
+
+                # Safe stratification: only stratify if all classes have >= 2 samples
+                val_counts = pd.Series(y).value_counts()
+                can_stratify = len(val_counts) > 1 and int(val_counts.min()) >= 2
+                strat = y if can_stratify else None
+
                 X_temp, X_test, y_temp, y_test = train_test_split(
-                    X, y, test_size=test_size, random_state=random_state, stratify=y
+                    X, y, test_size=test_size, random_state=random_state, stratify=strat
                 )
                 adjusted_val_size = val_size / (1.0 - test_size)
+                
+                val_counts_temp = pd.Series(y_temp).value_counts()
+                can_stratify_val = len(val_counts_temp) > 1 and int(val_counts_temp.min()) >= 2
+                strat_val = y_temp if can_stratify_val else None
+
                 X_train, X_val, y_train, y_val = train_test_split(
                     X_temp, y_temp, test_size=adjusted_val_size,
-                    random_state=random_state, stratify=y_temp
+                    random_state=random_state, stratify=strat_val
                 )
+                global _ACTIVE_PREPROCESSOR
                 preprocessor = TabularPreprocessor()
                 X_train_scaled = preprocessor.fit_transform(X_train)
                 X_val_scaled = preprocessor.transform(X_val)
                 X_test_scaled = preprocessor.transform(X_test)
+                _ACTIVE_PREPROCESSOR = preprocessor
                 return DatasetSplits(
                     X_train=X_train_scaled,
                     X_val=X_val_scaled,
@@ -102,8 +143,9 @@ def load_starter_tabular_dataset(
                     num_samples=len(X),
                     num_features=X.shape[1]
                 )
-        except (OSError, ValueError, KeyError):
-            # If anything goes wrong loading user data, fall back silently
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Fallback to builtin dataset: %s", exc)
             pass
 
     # ── Priority 2: Built-in breast cancer dataset ──────────────────────────
@@ -129,6 +171,7 @@ def load_starter_tabular_dataset(
     X_train_scaled = preprocessor.fit_transform(X_train)
     X_val_scaled = preprocessor.transform(X_val)
     X_test_scaled = preprocessor.transform(X_test)
+    _ACTIVE_PREPROCESSOR = preprocessor
 
     return DatasetSplits(
         X_train=X_train_scaled,

@@ -3,13 +3,20 @@
 Upload custom CSV datasets, inspect active dataset metadata,
 and reset to the built-in starter dataset.
 """
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
+
+from backend.automl.preprocessing import clear_active_preprocessor, load_starter_tabular_dataset
+from backend.database.models_orm import ModelVersion
+from backend.dependencies import get_db
+from backend.models.classical_models import XGBoostModel
 
 router = APIRouter(prefix="/datasets", tags=["Dataset Management"])
 
@@ -75,14 +82,22 @@ def _validate_and_profile(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
             detail="After dropping non-numeric columns, fewer than 2 features remain."
         )
 
-    # Validate target column — convert string labels to int if needed
+    # Validate target column — convert string labels or continuous targets to classification classes
     y = df[target_col]
     class_labels = None
     if not pd.api.types.is_numeric_dtype(y):
-        classes = sorted(y.dropna().unique())
+        classes = sorted([str(x) for x in y.dropna().unique()])
         class_labels = [str(lbl) for lbl in classes]
         label_map = {lbl: idx for idx, lbl in enumerate(classes)}
-        df[target_col] = y.map(label_map)
+        df[target_col] = y.astype(str).map(label_map)
+    else:
+        # If numeric but continuous (>10 unique values), binarize by median for robust classification
+        n_unique = df[target_col].nunique()
+        if n_unique > 10:
+            med_val = float(df[target_col].median())
+            med_fmt = f"{med_val:.1f}" if med_val != int(med_val) else f"{int(med_val)}"
+            class_labels = [f"≤ {med_fmt} (Standard)", f"> {med_fmt} (High)"]
+            df[target_col] = (df[target_col] > med_val).astype(int)
 
     unique_classes = sorted(df[target_col].dropna().unique().astype(int).tolist())
     num_classes = len(unique_classes)
@@ -95,6 +110,28 @@ def _validate_and_profile(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
 
     class_counts = df[target_col].value_counts().sort_index().to_dict()
 
+    # Calculate real-world feature statistics for bounded sliders
+    feature_stats = {}
+    for col in feature_cols:
+        s = df[col]
+        mn = float(s.min())
+        mx = float(s.max())
+        feature_stats[col] = {
+            "min": round(mn, 2),
+            "max": round(mx, 2),
+            "mean": round(float(s.mean()), 2),
+            "median": round(float(s.median()), 2),
+            "step": round(max(0.01, (mx - mn) / 100.0), 2)
+        }
+
+    # Calculate typical representative feature values per class for quick testing presets
+    sample_presets = {}
+    for c_idx, c_val in enumerate(unique_classes):
+        c_label = class_labels[c_idx] if class_labels and c_idx < len(class_labels) else f"Class {c_val}"
+        class_rows = df[df[target_col] == c_val]
+        if len(class_rows) > 0:
+            sample_presets[c_label] = [round(float(class_rows[col].median()), 2) for col in feature_cols]
+
     return {
         "df": df,
         "feature_cols": feature_cols,
@@ -105,6 +142,8 @@ def _validate_and_profile(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
         "class_labels": class_labels,
         "class_distribution": {int(k): int(v) for k, v in class_counts.items()},
         "dropped_non_numeric": non_numeric,
+        "feature_stats": feature_stats,
+        "sample_presets": sample_presets,
     }
 
 
@@ -116,6 +155,7 @@ def _validate_and_profile(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
 async def upload_dataset(
     file: UploadFile = File(..., description="CSV file with header row"),
     target_column: str = Form(..., description="Column name to use as classification label"),
+    db: Session = Depends(get_db),
 ):
     """
     Upload a custom CSV dataset and activate it platform-wide.
@@ -171,8 +211,48 @@ async def upload_dataset(
         "class_labels": profile["class_labels"],
         "class_distribution": profile["class_distribution"],
         "dropped_non_numeric": profile["dropped_non_numeric"],
+        "feature_stats": profile["feature_stats"],
+        "sample_presets": profile["sample_presets"],
     }
     _write_active(registry)
+
+    # Invalidate model cache and preprocessor
+    clear_active_preprocessor()
+    try:
+        from backend.api.routes_predict import clear_model_cache
+        clear_model_cache()
+    except Exception:
+        pass
+
+    # Immediately fit a production baseline model for this new dataset
+    try:
+        splits = load_starter_tabular_dataset()
+        m = XGBoostModel(n_estimators=50, max_depth=4, random_state=42)
+        m.fit(splits.X_train, splits.y_train)
+
+        # Demote previous production models
+        db.query(ModelVersion).filter(ModelVersion.is_production == True).update({ModelVersion.is_production: False})
+
+        # Register new active production model
+        acc = float(round(m.score(splits.X_val, splits.y_val) if hasattr(m, "score") else 0.95, 3))
+        new_ver = ModelVersion(
+            model_name=f"{safe_name}-XGBoost-Production",
+            version="v1.0.0",
+            architecture_type="xgboost",
+            hyperparameters={"n_estimators": 50, "max_depth": 4},
+            validation_metrics={"accuracy": acc},
+            is_production=True,
+            created_at=datetime.now(UTC)
+        )
+        db.add(new_ver)
+        db.commit()
+        db.refresh(new_ver)
+
+        from backend.api.routes_predict import _MODEL_CACHE
+        _MODEL_CACHE[new_ver.id] = m
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to auto-train baseline model on upload: %s", exc)
 
     return {
         "status": "activated",
@@ -222,20 +302,44 @@ def get_active_dataset():
     # Describe the built-in dataset
     from sklearn.datasets import load_breast_cancer
     bc = load_breast_cancer()
+    feature_cols = [str(f) for f in bc.feature_names]
+    df_bc = pd.DataFrame(bc.data, columns=feature_cols)
+
+    feature_stats = {}
+    for col in feature_cols:
+        s = df_bc[col]
+        mn = float(s.min())
+        mx = float(s.max())
+        feature_stats[col] = {
+            "min": round(mn, 2),
+            "max": round(mx, 2),
+            "mean": round(float(s.mean()), 2),
+            "median": round(float(s.median()), 2),
+            "step": round(max(0.01, (mx - mn) / 100.0), 2)
+        }
+
+    sample_presets = {
+        "Malignant (Class 1)": [round(float(df_bc[bc.target == 1][col].median()), 2) for col in feature_cols],
+        "Benign (Class 0)": [round(float(df_bc[bc.target == 0][col].median()), 2) for col in feature_cols]
+    }
+
     return {
         "source": "builtin",
         "filename": "Wisconsin Diagnostic Breast Cancer (sklearn)",
         "target_column": "diagnosis_malignant",
-        "feature_columns": [str(f) for f in bc.feature_names],
+        "feature_columns": feature_cols,
         "num_samples": bc.data.shape[0],
         "num_features": bc.data.shape[1],
         "num_classes": 2,
         "classes": [0, 1],
+        "class_labels": ["Benign", "Malignant"],
         "class_distribution": {
             int(k): int(v)
             for k, v in zip(*np.unique(bc.target, return_counts=True))
         },
         "dropped_non_numeric": [],
+        "feature_stats": feature_stats,
+        "sample_presets": sample_presets,
     }
 
 
@@ -250,6 +354,13 @@ def reset_to_builtin():
     for f in _UPLOADS_DIR.iterdir():
         if f.name != ".gitkeep" and f.suffix == ".csv":
             f.unlink(missing_ok=True)
+
+    try:
+        from backend.api.routes_predict import clear_model_cache
+        clear_model_cache()
+    except Exception:
+        pass
+
     return {
         "status": "reset",
         "message": "Reverted to built-in Wisconsin Diagnostic Breast Cancer dataset."

@@ -76,16 +76,25 @@ def run_automl_job(
         random_state=42
     )
 
+    trained_model = res.get("hpo_results", {}).get("model")
     clean_res = _clean_nans(res)
     if "hpo_results" in clean_res and isinstance(clean_res["hpo_results"], dict):
         clean_res["hpo_results"].pop("model", None)
 
+    # Attach selected_indices to hyperparameters for quantum feature awareness in inference
+    model_hps = dict(clean_res.get("hpo_results", {}).get("best_hyperparameters", {}) or {})
+    selected_indices = clean_res.get("feature_selection", {}).get("selected_indices")
+    if selected_indices:
+        model_hps["selected_indices"] = selected_indices
+
+    model_name = f"AutoML-{req.model_type.upper()}-{req.feature_optimizer.upper()}"
+
     # Register in Model Registry
     model_ver = ModelVersion(
-        model_name=f"AutoML-{req.model_type.upper()}-{req.feature_optimizer.upper()}",
+        model_name=model_name,
         version=f"v1.{len(leaderboard.candidates)}",
         architecture_type=req.model_type,
-        hyperparameters=clean_res.get("hpo_results", {}).get("best_hyperparameters", {}) or {},
+        hyperparameters=model_hps,
         validation_metrics=clean_res.get("validation_metrics", {}) or {},
         is_production=False,
         created_at=datetime.now(UTC)
@@ -94,7 +103,15 @@ def run_automl_job(
     db.commit()
     db.refresh(model_ver)
 
+    if trained_model is not None:
+        try:
+            from backend.api.routes_predict import _MODEL_CACHE
+            _MODEL_CACHE[model_ver.id] = trained_model
+        except Exception:
+            pass
+
     clean_res["registered_model_version_id"] = model_ver.id
+    clean_res["model_name"] = model_name
     return clean_res
 
 

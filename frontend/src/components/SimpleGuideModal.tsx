@@ -6,12 +6,14 @@ import {
   Users,
   Atom,
   Sliders,
-  Eye,
   Shield,
   Zap,
   CheckCircle2,
-  HelpCircle
+  HelpCircle,
+  FileSpreadsheet,
+  Boxes
 } from 'lucide-react'
+import { playTactileClick } from '../services/sound'
 
 interface SimpleGuideModalProps {
   isOpen: boolean
@@ -21,141 +23,127 @@ interface SimpleGuideModalProps {
 export const SimpleGuideModal: React.FC<SimpleGuideModalProps> = ({ isOpen, onClose }) => {
   if (!isOpen) return null
 
+  const handleClose = () => {
+    playTactileClick('button')
+    onClose()
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[85vh] overflow-y-auto shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fadeIn">
+      <div className="glass-panel max-w-3xl w-full max-h-[85vh] overflow-y-auto shadow-[0_25px_70px_rgba(0,0,0,0.8)] flex flex-col relative border border-white/[0.12] rounded-2xl">
         {/* Modal Header */}
-        <div className="p-6 border-b border-slate-800 flex items-center justify-between sticky top-0 bg-slate-900/95 backdrop-blur z-10">
+        <div className="p-6 border-b border-white/[0.08] flex items-center justify-between sticky top-0 bg-[#070b16]/95 backdrop-blur-xl z-10">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400">
-              <HelpCircle className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500/20 via-indigo-500/20 to-purple-500/20 border border-cyan-500/30 flex items-center justify-center shadow-[0_0_15px_rgba(6,182,212,0.2)]">
+              <HelpCircle className="w-5 h-5 text-cyan-400" />
             </div>
             <div>
-              <h2 className="text-lg font-display font-bold text-white">
-                Beginner's Guide to QFedAutoML
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-display font-bold text-white tracking-wide">
+                  QFedAutoML Platform Guide
+                </h2>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 font-semibold">
+                  OPERATOR MANUAL
+                </span>
+              </div>
               <p className="text-xs text-slate-400">
-                Understand what every section does without any programming knowledge
+                Hybrid Quantum-Classical Federated Machine Learning
               </p>
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            onClick={handleClose}
+            className="btn-glass p-2 text-slate-400 hover:text-white cursor-pointer rounded-lg"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 space-y-6 text-xs text-slate-300">
+        <div className="p-6 space-y-6 text-xs text-slate-300 font-sans">
           {/* Main Idea */}
-          <div className="p-4 rounded-xl bg-gradient-to-r from-cyan-950/40 via-purple-950/30 to-slate-900 border border-cyan-500/30 space-y-2">
-            <div className="font-semibold text-cyan-200 text-sm flex items-center gap-2">
+          <div className="p-4 rounded-xl bg-gradient-to-r from-cyan-950/40 to-indigo-950/40 border border-cyan-500/30 space-y-2">
+            <div className="font-semibold text-cyan-300 text-sm flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-cyan-400" />
-              <span>What is this platform in simple words?</span>
+              <span>Core Architecture Concept</span>
             </div>
-            <p className="leading-relaxed text-slate-300">
-              <strong>QFedAutoML</strong> is an automated Artificial Intelligence platform. It allows multiple organizations (like hospitals or companies) to <strong>train AI models together without sharing their private files</strong>, uses <strong>Quantum algorithms</strong> to find the best data patterns in seconds, and gives you <strong>instant predictions with clear visual explanations</strong>.
+            <p className="leading-relaxed text-slate-300 text-xs font-normal">
+              <strong>QFedAutoML</strong> coordinates distributed Machine Learning across edge nodes without centralizing raw training data. It combines <strong>Qiskit Aer Quantum QAOA</strong> for combinatorial QUBO feature selection with classical PyTorch training, Differential Privacy (DP-SGD), and real-time model serving.
             </p>
           </div>
 
-          {/* 6 Core Modules Explained */}
+          {/* Section Breakdown Grid */}
           <div className="space-y-3">
-            <h3 className="text-sm font-bold text-white uppercase tracking-wider font-mono">
-              The 6 Pages Explained:
+            <h3 className="font-bold text-slate-200 uppercase tracking-wider text-xs font-mono">
+              Functional Workspace Sections
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {/* 1. Executive Overview */}
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-                <div className="font-semibold text-cyan-300 flex items-center gap-2">
-                  <Database className="w-4 h-4 text-cyan-400" />
-                  <span>1. Executive Overview</span>
+              {/* 1. Overview */}
+              <div className="glass-card p-4 space-y-1.5">
+                <div className="font-bold text-cyan-300 flex items-center gap-2 font-mono">
+                  <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
+                  <span>1. Overview & Dataset Port</span>
                 </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Your mission control. Upload any spreadsheet (CSV) here, see which dataset is active, check connected edge computers, and view overall accuracy scores.
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  Upload any CSV dataset, select classification target columns, inspect sample statistics, or restore the default starter dataset.
                 </p>
               </div>
 
-              {/* 2. Federated Studio */}
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-                <div className="font-semibold text-blue-300 flex items-center gap-2">
-                  <Users className="w-4 h-4 text-blue-400" />
-                  <span>2. Federated Studio</span>
-                </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Decentralized team training. Edge computers train on their own local data and send only learned mathematical updates to make a shared master model without leaking raw data.
-                </p>
-              </div>
-
-              {/* 3. AutoML & Quantum */}
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-                <div className="font-semibold text-purple-300 flex items-center gap-2">
+              {/* 2. Quantum AutoML */}
+              <div className="glass-card p-4 space-y-1.5">
+                <div className="font-bold text-purple-300 flex items-center gap-2 font-mono">
                   <Atom className="w-4 h-4 text-purple-400" />
-                  <span>3. AutoML & Quantum</span>
+                  <span>2. Quantum & AutoML Core</span>
                 </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Automated AI search. Quantum QAOA formulas find the most important columns in seconds and automatically test multiple algorithms to rank them on a Leaderboard.
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  Formulate Ising QUBO feature selection problems solved on simulated Qiskit Aer quantum circuits with COBYLA variational optimization.
                 </p>
               </div>
 
-              {/* 4. Model Registry */}
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-                <div className="font-semibold text-amber-300 flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-amber-400" />
-                  <span>4. Model Registry</span>
+              {/* 3. Federated Studio */}
+              <div className="glass-card p-4 space-y-1.5">
+                <div className="font-bold text-blue-300 flex items-center gap-2 font-mono">
+                  <Users className="w-4 h-4 text-blue-400" />
+                  <span>3. Federated Learning Studio</span>
                 </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Model warehouse. View all saved versions of your trained models and click "Promote to Production" to activate the winning AI for live predictions.
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  Simulate decentralized edge training rounds, monitor loss and accuracy convergence, and inspect Dirichlet Non-IID edge node metrics.
                 </p>
               </div>
 
-              {/* 5. Explainability & Trust */}
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-                <div className="font-semibold text-emerald-300 flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-emerald-400" />
-                  <span>5. Explainability & Trust</span>
+              {/* 4. Inference Lab */}
+              <div className="glass-card p-4 space-y-1.5">
+                <div className="font-bold text-amber-300 flex items-center gap-2 font-mono">
+                  <Zap className="w-4 h-4 text-amber-400" />
+                  <span>4. Inference & Predict Lab</span>
                 </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Transparent AI audit. Visual charts (SHAP & LIME) show you exactly WHY the model made its decision, ranking which columns increased or decreased the estimate.
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  Test predictions on live dataset inputs with interactive sliders, sub-millisecond latency auditing, and class probability distributions.
                 </p>
               </div>
 
-              {/* 6. Inference Lab */}
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-                <div className="font-semibold text-cyan-300 flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-cyan-400" />
-                  <span>6. Real-Time Inference Lab</span>
+              {/* 5. Model Registry */}
+              <div className="glass-card p-4 space-y-1.5 md:col-span-2">
+                <div className="font-bold text-emerald-300 flex items-center gap-2 font-mono">
+                  <Boxes className="w-4 h-4 text-emerald-400" />
+                  <span>5. Model Registry & Production Staging</span>
                 </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Live prediction tester. Type in test numbers (e.g. 3 bedrooms, 2,500 sqft) and click "Run Live Prediction" to get an instant outcome in &lt;15 milliseconds.
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  Inspect immutable saved model artifacts, validation scorecards (accuracy, ROC-AUC, F1), and promote top models to active production serving.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Privacy & Security */}
-          <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-            <div className="font-semibold text-slate-200 flex items-center gap-2">
-              <Shield className="w-4 h-4 text-emerald-400" />
-              <span>Built-in Privacy & Security Shields:</span>
-            </div>
-            <ul className="space-y-1.5 text-slate-400 list-disc list-inside leading-relaxed">
-              <li><strong className="text-slate-300">Differential Privacy:</strong> Blurs data mathematically so individual records can never be reconstructed or stolen.</li>
-              <li><strong className="text-slate-300">Byzantine Filter:</strong> Automatically detects and discards corrupted or fake updates from malicious computers.</li>
-            </ul>
+          <div className="pt-2 flex justify-end">
+            <button
+              onClick={handleClose}
+              className="btn-glow-cyan px-5 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"
+            >
+              Close Guide
+            </button>
           </div>
-        </div>
-
-        {/* Modal Footer */}
-        <div className="p-4 border-t border-slate-800 bg-slate-900/90 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition-all cursor-pointer"
-          >
-            Got It! Close Guide
-          </button>
         </div>
       </div>
     </div>
