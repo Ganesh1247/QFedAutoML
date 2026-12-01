@@ -174,7 +174,8 @@ class AutoMLQuantumBridge:
         p_layers: int = 1,
         shots: int = 1024,
         db: Session | None = None,
-        random_state: int = 42
+        random_state: int = 42,
+        task_type: str = "classification"
     ) -> dict[str, Any]:
         """
         Hyperparameter selection via Quantum QUBO 1-hot selection or Classical Optuna.
@@ -192,9 +193,9 @@ class AutoMLQuantumBridge:
             # Fast proxy evaluation to create prior scores
             scores = []
             for cfg in configs:
-                m = build_classical_model(model_type=model_type, random_state=random_state, **cfg)
+                m = build_classical_model(model_type=model_type, task_type=task_type, random_state=random_state, **cfg)
                 m.fit(X_train[:min(100, len(X_train))], y_train[:min(100, len(y_train))])
-                perf = evaluate_model_performance(m, X_val, y_val)
+                perf = evaluate_model_performance(m, X_val, y_val, task_type=task_type)
                 scores.append(float(perf.roc_auc if perf.roc_auc is not None else perf.accuracy))
 
             # Build and solve 1-hot HPO QUBO
@@ -212,9 +213,9 @@ class AutoMLQuantumBridge:
             best_config = configs[chosen_idx]
 
             # Final classical training with selected hyperparameters
-            final_model = build_classical_model(model_type=model_type, random_state=random_state, **best_config)
+            final_model = build_classical_model(model_type=model_type, task_type=task_type, random_state=random_state, **best_config)
             final_model.fit(X_train, y_train)
-            val_metrics = evaluate_model_performance(final_model, X_val, y_val)
+            val_metrics = evaluate_model_performance(final_model, X_val, y_val, task_type=task_type)
 
             return {
                 "optimizer": "quantum_qaoa_hpo",
@@ -236,7 +237,8 @@ class AutoMLQuantumBridge:
                 y_val=y_val,
                 n_trials=10,
                 sampler_type="tpe",
-                random_state=random_state
+                random_state=random_state,
+                task_type=task_type
             )
             return {
                 "optimizer": "classical_optuna_tpe",
@@ -279,6 +281,12 @@ class AutoMLQuantumBridge:
         X_train_sub = X_train[:, selected_cols]
         X_val_sub = X_val[:, selected_cols]
 
+        # Infer task type from target array if not explicitly provided
+        is_float_y = np.issubdtype(np.asarray(y_train).dtype, np.floating) and not np.allclose(
+            y_train, np.round(y_train)
+        )
+        task_type = "regression" if (is_float_y or len(np.unique(y_train)) > 15) else "classification"
+
         # 2. Hyperparameter Optimization & Model Training
         hpo_res = cls.select_hyperparameters(
             model_type=model_type,
@@ -288,11 +296,12 @@ class AutoMLQuantumBridge:
             y_val=y_val,
             optimizer=hpo_optimizer,
             db=db,
-            random_state=random_state
+            random_state=random_state,
+            task_type=task_type
         )
 
         model = hpo_res["model"]
-        metrics = evaluate_model_performance(model, X_val_sub, y_val)
+        metrics = evaluate_model_performance(model, X_val_sub, y_val, task_type=task_type)
 
         # 3. Add to Leaderboard
         leaderboard.add_candidate(

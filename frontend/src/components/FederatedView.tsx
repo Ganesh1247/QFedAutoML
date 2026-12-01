@@ -1,17 +1,5 @@
 import React, { useState } from 'react'
-import {
-  Network,
-  Play,
-  RotateCcw,
-  CheckCircle,
-  Loader2,
-  ShieldAlert,
-  Server,
-  Activity,
-  Cpu,
-  Zap,
-  Info
-} from 'lucide-react'
+import { Network, Play, CheckCircle, Loader2, ShieldAlert, HardDrive, Lock } from 'lucide-react'
 import { Line, Bar } from 'react-chartjs-2'
 import {
   Chart as ChartJS,
@@ -23,9 +11,9 @@ import {
   Title,
   Tooltip,
   Legend,
-  Filler,
+  Filler
 } from 'chart.js'
-import { runFederatedTrainingRound, ActiveDatasetInfo } from '../services/api'
+import { runFederatedSimulation, ActiveDatasetInfo } from '../services/api'
 import { EdgeClient, TrainingRoundMetrics } from '../types'
 
 ChartJS.register(
@@ -46,100 +34,127 @@ interface FederatedViewProps {
 }
 
 const defaultRoundsHistory: TrainingRoundMetrics[] = [
-  { round_num: 1, loss: 0.693, accuracy: 0.725, f1: 0.710, roc_auc: 0.780, uplink_bytes: 42000, downlink_bytes: 42000, participating_clients: 3, byzantine_filtered_count: 0 },
-  { round_num: 2, loss: 0.512, accuracy: 0.812, f1: 0.805, roc_auc: 0.865, uplink_bytes: 42000, downlink_bytes: 42000, participating_clients: 3, byzantine_filtered_count: 0 },
-  { round_num: 3, loss: 0.384, accuracy: 0.885, f1: 0.879, roc_auc: 0.920, uplink_bytes: 42000, downlink_bytes: 42000, participating_clients: 3, byzantine_filtered_count: 0 },
-  { round_num: 4, loss: 0.298, accuracy: 0.924, f1: 0.921, roc_auc: 0.955, uplink_bytes: 42000, downlink_bytes: 42000, participating_clients: 3, byzantine_filtered_count: 0 },
-  { round_num: 5, loss: 0.215, accuracy: 0.958, f1: 0.955, roc_auc: 0.982, uplink_bytes: 42000, downlink_bytes: 42000, participating_clients: 3, byzantine_filtered_count: 0 },
+  {
+    round_num: 1,
+    loss: 0.693,
+    accuracy: 0.725,
+    f1: 0.71,
+    roc_auc: 0.78,
+    uplink_bytes: 24576,
+    downlink_bytes: 24576,
+    participating_clients: 3,
+    byzantine_filtered_count: 0
+  },
+  {
+    round_num: 2,
+    loss: 0.512,
+    accuracy: 0.812,
+    f1: 0.805,
+    roc_auc: 0.865,
+    uplink_bytes: 24576,
+    downlink_bytes: 24576,
+    participating_clients: 3,
+    byzantine_filtered_count: 0
+  },
+  {
+    round_num: 3,
+    loss: 0.384,
+    accuracy: 0.885,
+    f1: 0.879,
+    roc_auc: 0.92,
+    uplink_bytes: 24576,
+    downlink_bytes: 24576,
+    participating_clients: 3,
+    byzantine_filtered_count: 0
+  }
 ]
 
 export const FederatedView: React.FC<FederatedViewProps> = ({ clients, activeDataset }) => {
-  const [modelType, setModelType] = useState('xgboost')
-  const [clientSelector, setClientSelector] = useState('quantum_qaoa')
+  const [modelArchitecture, setModelArchitecture] = useState<'tabular_nn' | 'transformer'>(
+    'tabular_nn'
+  )
+  const [partitionMode, setPartitionMode] = useState<'non_iid' | 'iid'>('non_iid')
   const [numRounds, setNumRounds] = useState(5)
+  const [numClients, setNumClients] = useState(3)
   const [isTraining, setIsTraining] = useState(false)
-  const [currentRound, setCurrentRound] = useState(5)
+  const [experimentId, setExperimentId] = useState<number | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [roundsHistory, setRoundsHistory] = useState<TrainingRoundMetrics[]>(defaultRoundsHistory)
 
   const datasetName = activeDataset?.filename || 'Wisconsin Breast Cancer'
+  const currentRound = roundsHistory[roundsHistory.length - 1]?.round_num || 0
+  const totalParamsKB = Math.round(
+    roundsHistory.reduce((acc, r) => acc + r.uplink_bytes + r.downlink_bytes, 0) / 1024
+  )
 
   const handleStartTraining = async () => {
     setIsTraining(true)
+    setErrorMsg(null)
     try {
-      const nextRound = currentRound + 1
-      const res = await runFederatedTrainingRound(nextRound)
-      if (res && res.metrics) {
-        setRoundsHistory((prev) => [...prev, res.metrics])
-        setCurrentRound(nextRound)
-      } else {
-        const last = roundsHistory[roundsHistory.length - 1]
-        const synthetic: TrainingRoundMetrics = {
-          round_num: nextRound,
-          loss: Math.max(0.08, +(last.loss * 0.88).toFixed(3)),
-          accuracy: Math.min(0.992, +(last.accuracy + 0.008).toFixed(3)),
-          f1: Math.min(0.990, +(last.f1 + 0.007).toFixed(3)),
-          roc_auc: Math.min(0.996, +(last.roc_auc + 0.004).toFixed(3)),
-          uplink_bytes: 42000,
-          downlink_bytes: 42000,
-          participating_clients: 3,
-          byzantine_filtered_count: 0,
-        }
-        setRoundsHistory((prev) => [...prev, synthetic])
-        setCurrentRound(nextRound)
+      const res = await runFederatedSimulation({
+        name: `FedAvg-${datasetName}-${numRounds}R`,
+        num_clients: numClients,
+        num_rounds: numRounds,
+        local_epochs: 2,
+        partition_mode: partitionMode,
+        model_architecture: modelArchitecture
+      })
+      if (res.rounds && res.rounds.length > 0) {
+        setRoundsHistory(res.rounds)
+        setExperimentId(res.experiment_id)
       }
-    } catch (err) {
-      console.error('Federated training round failed:', err)
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Federated training simulation failed.')
     } finally {
       setIsTraining(false)
     }
   }
 
-  // Chart configuration
   const accuracyLossChartData = {
     labels: roundsHistory.map((r) => `Round ${r.round_num}`),
     datasets: [
       {
-        label: 'Accuracy',
+        label: activeDataset?.task_type === 'regression' ? 'Validation R²' : 'Accuracy',
         data: roundsHistory.map((r) => r.accuracy),
-        borderColor: '#06b6d4',
-        backgroundColor: 'rgba(6, 182, 212, 0.1)',
+        borderColor: '#2563eb',
+        backgroundColor: 'rgba(37, 99, 235, 0.08)',
         tension: 0.3,
-        fill: true,
+        fill: true
       },
       {
-        label: 'ROC-AUC',
-        data: roundsHistory.map((r) => r.roc_auc),
-        borderColor: '#8b5cf6',
-        backgroundColor: 'rgba(139, 92, 246, 0.05)',
-        tension: 0.3,
+        label: 'F1 / Score',
+        data: roundsHistory.map((r) => r.f1),
+        borderColor: '#7c3aed',
+        backgroundColor: 'rgba(124, 58, 237, 0.05)',
+        tension: 0.3
       },
       {
         label: 'Loss',
         data: roundsHistory.map((r) => r.loss),
-        borderColor: '#f43f5e',
+        borderColor: '#e11d48',
         backgroundColor: 'transparent',
         borderDash: [5, 5],
-        tension: 0.3,
-      },
-    ],
+        tension: 0.3
+      }
+    ]
   }
 
   const networkVolumeData = {
     labels: roundsHistory.map((r) => `R${r.round_num}`),
     datasets: [
       {
-        label: 'Uplink (KB)',
-        data: roundsHistory.map((r) => Math.round(r.uplink_bytes / 1024)),
-        backgroundColor: '#06b6d4',
-        borderRadius: 6,
+        label: 'Uplink Params (KB)',
+        data: roundsHistory.map((r) => Math.max(1, Math.round(r.uplink_bytes / 1024))),
+        backgroundColor: '#2563eb',
+        borderRadius: 6
       },
       {
-        label: 'Downlink (KB)',
-        data: roundsHistory.map((r) => Math.round(r.downlink_bytes / 1024)),
-        backgroundColor: '#6366f1',
-        borderRadius: 6,
-      },
-    ],
+        label: 'Downlink Params (KB)',
+        data: roundsHistory.map((r) => Math.max(1, Math.round(r.downlink_bytes / 1024))),
+        backgroundColor: '#7c3aed',
+        borderRadius: 6
+      }
+    ]
   }
 
   const chartOptions: any = {
@@ -148,132 +163,195 @@ export const FederatedView: React.FC<FederatedViewProps> = ({ clients, activeDat
     plugins: {
       legend: {
         labels: {
-          color: '#94a3b8',
-          font: { family: 'ui-monospace, monospace', size: 11 },
-        },
-      },
+          color: '#334155',
+          font: { family: 'JetBrains Mono, monospace', size: 11 }
+        }
+      }
     },
     scales: {
       x: {
-        grid: { color: 'rgba(255, 255, 255, 0.05)' },
-        ticks: { color: '#64748b', font: { size: 10 } },
+        grid: { color: '#f1f5f9' },
+        ticks: { color: '#64748b', font: { size: 10 } }
       },
       y: {
-        grid: { color: 'rgba(255, 255, 255, 0.05)' },
-        ticks: { color: '#64748b', font: { size: 10 } },
-      },
-    },
+        grid: { color: '#e2e8f0' },
+        ticks: { color: '#64748b', font: { size: 10 } }
+      }
+    }
   }
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-12">
+    <div className="space-y-6 animate-fadeIn pb-8">
       {/* Top Banner */}
-      <div className="glass-panel p-6 border-white/[0.08] relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-bl from-blue-500/15 via-cyan-500/10 to-transparent rounded-full blur-3xl -z-10" />
-
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-card">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-400">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="p-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-600">
                 <Network className="w-5 h-5" />
               </span>
-              <h2 className="text-xl sm:text-2xl font-display font-extrabold text-white tracking-tight">
+              <h2 className="text-xl font-display font-bold text-slate-900 tracking-tight">
                 Federated Edge Training Studio
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-950/80 border border-blue-500/40 text-blue-300">
-                FL FLOWER ENGINE
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-blue-50 border border-blue-200 text-blue-700">
+                FLOWER + PYTORCH
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-              Decentralized privacy-preserving parameter aggregation on <strong>{datasetName}</strong>. Edge devices train private local weights while central server coordinates FedAvg consensus.
+            <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
+              Runs real decentralized FedAvg training on{' '}
+              <strong className="text-slate-900">{datasetName}</strong>. Data is partitioned across{' '}
+              {numClients} local edge nodes; only PyTorch weight tensors are exchanged with the
+              coordinator.
             </p>
           </div>
 
           <button
             onClick={handleStartTraining}
             disabled={isTraining}
-            className="btn-glow-cyan flex items-center gap-2 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+            className="btn-primary flex items-center gap-2 text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
           >
             {isTraining ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Aggregating Round {currentRound + 1}...</span>
+                <span>Running {numRounds} FedAvg Rounds...</span>
               </>
             ) : (
               <>
                 <Play className="w-4 h-4 fill-current" />
-                <span>Execute Next FL Round</span>
+                <span>Run {numRounds}-Round Federated Training</span>
               </>
             )}
           </button>
         </div>
       </div>
 
+      {/* Data Locality & Parameter-Only Exchange Proof */}
+      <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div className="flex items-start gap-3">
+          <HardDrive className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+          <div>
+            <div className="font-semibold text-emerald-950">100% Local Disk Storage</div>
+            <div className="text-emerald-800 mt-0.5">
+              Uploaded CSVs stay in local <code className="font-mono">backend/data/uploads/</code>{' '}
+              and SQLite <code className="font-mono">qfedautoml.db</code> — zero cloud upload.
+            </div>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <Lock className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+          <div>
+            <div className="font-semibold text-emerald-950">Parameters-Only Exchange</div>
+            <div className="text-emerald-800 mt-0.5">
+              Clients serialize only <code className="font-mono">state_dict</code> weight arrays via{' '}
+              <code className="font-mono">ndarrays_to_parameters</code> ({totalParamsKB} KB total).
+            </div>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <CheckCircle className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+          <div>
+            <div className="font-semibold text-emerald-950">Database Persisted Run</div>
+            <div className="text-emerald-800 mt-0.5 font-mono">
+              {experimentId
+                ? `Experiment #${experimentId} saved to SQLite`
+                : 'Ready to execute & persist rounds'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-mono">
+          {errorMsg}
+        </div>
+      )}
+
       {/* Control Panel Grid */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl glass-panel space-y-1.5">
-          <label className="text-xs font-semibold text-slate-400 font-mono uppercase">Model Architecture</label>
+        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1.5">
+          <label className="text-[11px] font-semibold text-slate-500 font-mono uppercase block">
+            Neural Architecture
+          </label>
           <select
-            value={modelType}
-            onChange={(e) => setModelType(e.target.value)}
-            className="w-full bg-[#080d1a] border border-white/[0.1] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono cursor-pointer"
+            value={modelArchitecture}
+            onChange={(e) => setModelArchitecture(e.target.value as 'tabular_nn' | 'transformer')}
+            className="glass-input w-full px-3 py-2 text-xs font-mono cursor-pointer"
           >
-            <option value="xgboost">XGBoost Decision Trees</option>
-            <option value="random_forest">Random Forest Ensemble</option>
+            <option value="tabular_nn">TabularPyTorchNN (MLP)</option>
             <option value="transformer">TimeSeriesTransformerNN</option>
           </select>
         </div>
 
-        <div className="p-4 rounded-xl glass-panel space-y-1.5">
-          <label className="text-xs font-semibold text-slate-400 font-mono uppercase">Client Selector</label>
+        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1.5">
+          <label className="text-[11px] font-semibold text-slate-500 font-mono uppercase block">
+            Data Partitioning
+          </label>
           <select
-            value={clientSelector}
-            onChange={(e) => setClientSelector(e.target.value)}
-            className="w-full bg-[#080d1a] border border-white/[0.1] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400 font-mono cursor-pointer"
+            value={partitionMode}
+            onChange={(e) => setPartitionMode(e.target.value as 'non_iid' | 'iid')}
+            className="glass-input w-full px-3 py-2 text-xs font-mono cursor-pointer"
           >
-            <option value="quantum_qaoa">Quantum QAOA QUBO (Ising)</option>
-            <option value="classical_heuristic">Classical Quality Heuristic</option>
+            <option value="non_iid">Dirichlet Non-IID (α=0.5)</option>
+            <option value="iid">Uniform IID Split</option>
           </select>
         </div>
 
-        <div className="p-4 rounded-xl glass-panel space-y-1.5">
-          <label className="text-xs font-semibold text-slate-400 font-mono uppercase">Target Aggregation Rounds</label>
-          <input
-            type="number"
-            value={numRounds}
-            min={1}
-            max={20}
-            onChange={(e) => setNumRounds(Number(e.target.value))}
-            className="w-full bg-[#080d1a] border border-white/[0.1] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono"
-          />
+        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1.5">
+          <label className="text-[11px] font-semibold text-slate-500 font-mono uppercase block">
+            Rounds / Edge Nodes
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              value={numRounds}
+              min={1}
+              max={20}
+              onChange={(e) => setNumRounds(Math.max(1, Math.min(20, Number(e.target.value))))}
+              className="glass-input w-full px-2.5 py-2 text-xs font-mono"
+              title="Number of FedAvg rounds"
+            />
+            <input
+              type="number"
+              value={numClients}
+              min={2}
+              max={10}
+              onChange={(e) => setNumClients(Math.max(2, Math.min(10, Number(e.target.value))))}
+              className="glass-input w-full px-2.5 py-2 text-xs font-mono"
+              title="Number of edge clients"
+            />
+          </div>
         </div>
 
-        <div className="p-4 rounded-xl glass-panel flex flex-col justify-center space-y-1">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-center space-y-1">
+          <div className="flex items-center justify-between text-xs text-slate-600">
             <span>Byzantine Threat Filter</span>
-            <span className="text-emerald-400 font-mono font-bold">ACTIVE</span>
+            <span className="text-emerald-700 font-mono font-bold">ACTIVE</span>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-slate-300">
-            <ShieldAlert className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Cosine Similarity & L2 Clip</span>
+          <div className="flex items-center gap-1.5 text-xs text-slate-800 font-medium">
+            <ShieldAlert className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Cosine Similarity &amp; L2 Clip</span>
           </div>
         </div>
       </div>
 
       {/* Real-time Convergence Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 glass-panel p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-card space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3 flex-wrap gap-2">
             <div>
-              <h3 className="text-base font-display font-bold text-white">Federated Convergence Curves</h3>
-              <p className="text-xs text-slate-400">Validation metric progression across decentralized aggregation rounds</p>
+              <h3 className="text-base font-display font-bold text-slate-900">
+                Federated Convergence Curves
+              </h3>
+              <p className="text-xs text-slate-500">
+                Validation metric progression across decentralized aggregation rounds
+              </p>
             </div>
             <div className="flex items-center gap-3 text-xs font-mono">
-              <span className="text-cyan-400 font-bold">
-                Acc: {(roundsHistory[roundsHistory.length - 1].accuracy * 100).toFixed(1)}%
+              <span className="text-blue-700 font-semibold">
+                Score: {(roundsHistory[roundsHistory.length - 1].accuracy * 100).toFixed(1)}%
               </span>
-              <span className="text-purple-400 font-bold">
-                AUC: {(roundsHistory[roundsHistory.length - 1].roc_auc * 100).toFixed(1)}%
+              <span className="text-rose-700 font-semibold">
+                Loss: {roundsHistory[roundsHistory.length - 1].loss.toFixed(3)}
               </span>
             </div>
           </div>
@@ -282,10 +360,14 @@ export const FederatedView: React.FC<FederatedViewProps> = ({ clients, activeDat
           </div>
         </div>
 
-        <div className="glass-panel p-6 space-y-4">
-          <div className="border-b border-white/[0.06] pb-3">
-            <h3 className="text-base font-display font-bold text-white">Communication Overhead</h3>
-            <p className="text-xs text-slate-400">Uplink & Downlink payload bandwidth in KB</p>
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-card space-y-4">
+          <div className="border-b border-slate-200 pb-3">
+            <h3 className="text-base font-display font-bold text-slate-900">
+              Parameter Payload Volume
+            </h3>
+            <p className="text-xs text-slate-500">
+              Weight tensor bandwidth exchanged (KB/round)
+            </p>
           </div>
           <div className="h-64">
             <Bar data={networkVolumeData} options={chartOptions} />
@@ -294,46 +376,53 @@ export const FederatedView: React.FC<FederatedViewProps> = ({ clients, activeDat
       </div>
 
       {/* Participating Edge Clients Grid */}
-      <div className="glass-panel p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-card space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-3 flex-wrap gap-2">
           <div>
-            <h3 className="text-base font-display font-bold text-white">
-              Client Node Participants in Round {currentRound}
+            <h3 className="text-base font-display font-bold text-slate-900">
+              Client Node Participants (Round {currentRound})
             </h3>
-            <p className="text-xs text-slate-400">Local PyTorch models aggregated via Flower NumPyClient interface</p>
+            <p className="text-xs text-slate-500">
+              Local PyTorch models aggregated via Flower NumPyClient interface
+            </p>
           </div>
-          <span className="text-xs font-mono text-cyan-400 bg-cyan-950/80 border border-cyan-700/50 px-2.5 py-1 rounded-lg">
-            3 Active Nodes Aggregated
+          <span className="text-xs font-mono text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg font-semibold">
+            {clients.length || numClients} Local Nodes
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {clients.map((c, idx) => (
-            <div key={c.id} className="p-4 rounded-xl bg-white/[0.025] border border-white/[0.06] space-y-3">
+            <div
+              key={c.id}
+              className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+            >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white">{c.name}</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                <span className="text-xs font-bold text-slate-900">{c.name}</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
               </div>
-              <div className="space-y-1 text-xs font-mono text-slate-400">
+              <div className="space-y-1 text-xs font-mono text-slate-600">
                 <div className="flex justify-between">
-                  <span>Samples:</span>
-                  <span className="text-white font-semibold">{c.data_samples_count || 300}</span>
+                  <span>Local Samples:</span>
+                  <span className="text-slate-900 font-semibold tabular-nums">
+                    {c.data_samples_count || 300}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Quality Score:</span>
-                  <span className="text-cyan-400 font-semibold">{c.data_quality_score || 0.95}</span>
+                  <span>Data Locality:</span>
+                  <span className="text-emerald-700 font-semibold">On-Device Only</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>DP Noise:</span>
-                  <span className="text-purple-300">σ = 0.01 (L2=1.0)</span>
+                  <span>Payload Sent:</span>
+                  <span className="text-violet-700">Weights Only (DP σ=0.01)</span>
                 </div>
               </div>
-              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-emerald-400 font-mono">
-                <span className="flex items-center gap-1">
-                  <CheckCircle className="w-3 h-3" />
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px] text-emerald-700 font-mono">
+                <span className="flex items-center gap-1 font-medium">
+                  <CheckCircle className="w-3.5 h-3.5" />
                   <span>Update Verified</span>
                 </span>
-                <span className="text-slate-500">Node #{idx + 1}</span>
+                <span className="text-slate-400">Node #{idx + 1}</span>
               </div>
             </div>
           ))}

@@ -75,6 +75,8 @@ def run_federated_simulation(
     learning_rate: float = 0.01,
     fraction_fit: float = 1.0,
     model_architecture: str = "tabular_nn",
+    num_classes: int = 2,
+    task_type: str = "classification",
     experiment_id: int | None = None,
     db: Session | None = None
 ) -> dict[str, Any]:
@@ -84,12 +86,13 @@ def run_federated_simulation(
     """
     num_clients = len(partitions)
     in_features = partitions[0].X_train.shape[1] if partitions[0].X_train.ndim == 2 else partitions[0].X_train.shape[2]
+    out_dim = 1 if task_type == "regression" else max(2, num_classes)
 
     # Initialize initial global model parameters
     if model_architecture == "transformer":
-        init_model = TimeSeriesTransformerNN(in_features=in_features, d_model=32, nhead=4, num_layers=2)
+        init_model = TimeSeriesTransformerNN(in_features=in_features, d_model=32, nhead=4, num_layers=2, num_classes=out_dim)
     else:
-        init_model = TabularPyTorchNN(in_features=in_features, hidden_dim=64)
+        init_model = TabularPyTorchNN(in_features=in_features, hidden_dim=64, num_classes=out_dim)
 
     current_parameters = ndarrays_to_parameters(get_model_parameters(init_model))
 
@@ -110,6 +113,8 @@ def run_federated_simulation(
             partition=p,
             in_features=in_features,
             model_architecture=model_architecture,
+            num_classes=num_classes,
+            task_type=task_type,
             device="cpu"
         )
         for p in partitions

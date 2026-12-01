@@ -6,7 +6,10 @@ from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
     f1_score,
+    mean_absolute_error,
+    mean_squared_error,
     precision_score,
+    r2_score,
     recall_score,
     roc_auc_score,
 )
@@ -24,6 +27,9 @@ class ClassificationMetrics:
     f1: float
     roc_auc: float | None
     confusion_matrix: list[list[int]]
+    r2: float | None = None
+    rmse: float | None = None
+    mae: float | None = None
 
 
 def compute_classification_metrics(
@@ -32,12 +38,14 @@ def compute_classification_metrics(
     y_prob: np.ndarray | None = None
 ) -> dict[str, Any]:
     """
-    Calculate full suite of classification metrics.
+    Calculate full suite of classification metrics (binary and multiclass).
     """
+    is_binary = len(np.unique(y_true)) <= 2
+    avg_mode = "binary" if is_binary else "weighted"
     acc = float(accuracy_score(y_true, y_pred))
-    prec = float(precision_score(y_true, y_pred, zero_division=0))
-    rec = float(recall_score(y_true, y_pred, zero_division=0))
-    f1 = float(f1_score(y_true, y_pred, zero_division=0))
+    prec = float(precision_score(y_true, y_pred, average=avg_mode, zero_division=0))
+    rec = float(recall_score(y_true, y_pred, average=avg_mode, zero_division=0))
+    f1 = float(f1_score(y_true, y_pred, average=avg_mode, zero_division=0))
     cm = confusion_matrix(y_true, y_pred).tolist()
 
     result = {
@@ -51,8 +59,9 @@ def compute_classification_metrics(
     if y_prob is not None:
         try:
             if y_prob.ndim == 2 and y_prob.shape[1] == 2:
-                # Use positive class probabilities for binary classification
                 roc_auc = float(roc_auc_score(y_true, y_prob[:, 1]))
+            elif y_prob.ndim == 2 and y_prob.shape[1] > 2:
+                roc_auc = float(roc_auc_score(y_true, y_prob, multi_class="ovr", average="weighted"))
             else:
                 roc_auc = float(roc_auc_score(y_true, y_prob))
             result["roc_auc"] = roc_auc
@@ -122,12 +131,31 @@ def evaluate_and_log(
 def evaluate_model_performance(
     model: BaseModelWrapper,
     X_test: np.ndarray,
-    y_test: np.ndarray
+    y_test: np.ndarray,
+    task_type: str | None = None
 ) -> ClassificationMetrics:
     """
-    Evaluate model and return structured ClassificationMetrics dataclass.
+    Evaluate model and return structured metrics dataclass (supports both classification and regression).
     """
+    inferred_task = task_type or getattr(model, "task_type", "classification")
     y_pred = model.predict(X_test)
+
+    if inferred_task == "regression":
+        r2 = float(r2_score(y_test, y_pred))
+        rmse = float(np.sqrt(mean_squared_error(y_test, y_pred)))
+        mae = float(mean_absolute_error(y_test, y_pred))
+        return ClassificationMetrics(
+            accuracy=max(0.0, r2),
+            precision=max(0.0, r2),
+            recall=max(0.0, r2),
+            f1=max(0.0, r2),
+            roc_auc=None,
+            confusion_matrix=[],
+            r2=r2,
+            rmse=rmse,
+            mae=mae
+        )
+
     y_prob = None
     try:
         y_prob = model.predict_proba(X_test)

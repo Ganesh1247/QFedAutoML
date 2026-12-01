@@ -89,14 +89,27 @@ def run_automl_job(
 
     model_name = f"AutoML-{req.model_type.upper()}-{req.feature_optimizer.upper()}"
 
+    # Generate a guaranteed-unique version string against SQLite
+    existing_count = db.query(ModelVersion).filter(ModelVersion.model_name == model_name).count()
+    version_str = f"v1.{existing_count + 1}"
+    while db.query(ModelVersion).filter(
+        ModelVersion.model_name == model_name,
+        ModelVersion.version == version_str
+    ).first() is not None:
+        existing_count += 1
+        version_str = f"v1.{existing_count + 1}"
+
+    # Demote previous production models so the newly trained model is active for inference
+    db.query(ModelVersion).filter(ModelVersion.is_production == True).update({ModelVersion.is_production: False})
+
     # Register in Model Registry
     model_ver = ModelVersion(
         model_name=model_name,
-        version=f"v1.{len(leaderboard.candidates)}",
+        version=version_str,
         architecture_type=req.model_type,
         hyperparameters=model_hps,
         validation_metrics=clean_res.get("validation_metrics", {}) or {},
-        is_production=False,
+        is_production=True,
         created_at=datetime.now(UTC)
     )
     db.add(model_ver)

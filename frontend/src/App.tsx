@@ -1,8 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import {
-  Navbar,
-  NavTab
-} from './components/Navbar'
+import { Navbar, NavTab } from './components/Navbar'
+import { Sidebar } from './components/Sidebar'
+import { CommandPalette } from './components/CommandPalette'
 import { OverviewView } from './components/OverviewView'
 import { AutoMLQuantumView } from './components/AutoMLQuantumView'
 import { FederatedView } from './components/FederatedView'
@@ -20,19 +19,16 @@ import {
   ActiveDatasetInfo
 } from './services/api'
 import { EdgeClient, ModelVersion, LeaderboardCandidate } from './types'
-import {
-  Sparkles,
-  HelpCircle,
-  ShieldCheck,
-  Atom,
-  Server,
-  Zap,
-  CheckCircle2
-} from 'lucide-react'
+import { HelpCircle, ShieldCheck, Atom } from 'lucide-react'
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<NavTab>('predict-lab')
+  const [activeTab, setActiveTab] = useState<NavTab>('overview')
+  const [selectedPredictModelId, setSelectedPredictModelId] = useState<number | undefined>(undefined)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isGuideOpen, setIsGuideOpen] = useState(false)
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false)
+
   const [systemStatus, setSystemStatus] = useState<any>({
     status: 'healthy',
     database: 'connected',
@@ -58,10 +54,14 @@ export const App: React.FC = () => {
       .catch(() => setActiveDataset(null))
   }, [])
 
-  const loadModels = useCallback(() => {
-    fetchModels()
-      .then((data) => setModels(data))
-      .catch(() => {})
+  const loadModels = useCallback(async () => {
+    try {
+      const data = await fetchModels()
+      setModels(data)
+      return data
+    } catch {
+      return []
+    }
   }, [])
 
   const loadLeaderboard = useCallback(() => {
@@ -78,111 +78,154 @@ export const App: React.FC = () => {
     loadActiveDataset()
   }, [loadActiveDataset, loadModels, loadLeaderboard])
 
+  // Global Ctrl+K / Cmd+K shortcut for Command Palette
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setIsPaletteOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#060913] text-slate-100 selection:bg-cyan-500 selection:text-black">
-      {/* Top Glass Navbar */}
-      <Navbar
-        systemStatus={systemStatus}
-        activeDataset={activeDataset}
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Left Navigation Sidebar */}
+      <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        activeDataset={activeDataset}
+        systemStatus={systemStatus}
         onOpenGuide={() => setIsGuideOpen(true)}
       />
 
-      {/* Main Content Area - Cleanly spaced, never overlapped */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-        {activeTab === 'overview' && (
-          <OverviewView
-            clients={clients}
-            models={models}
-            onNavigate={setActiveTab}
-            onDatasetChange={loadActiveDataset}
-          />
-        )}
+      {/* Main Workspace Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <Navbar
+          systemStatus={systemStatus}
+          activeDataset={activeDataset}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onOpenGuide={() => setIsGuideOpen(true)}
+          onOpenCommandPalette={() => setIsPaletteOpen(true)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
 
-        {activeTab === 'automl-quantum' && (
-          <AutoMLQuantumView
-            leaderboardData={leaderboardData}
-            onRefreshLeaderboard={loadLeaderboard}
-            activeDataset={activeDataset}
-          />
-        )}
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          {activeTab === 'overview' && (
+            <OverviewView
+              clients={clients}
+              models={models}
+              onNavigate={setActiveTab}
+              onDatasetChange={loadActiveDataset}
+            />
+          )}
 
-        {activeTab === 'federated' && (
-          <FederatedView
-            clients={clients}
-            activeDataset={activeDataset}
-          />
-        )}
+          {activeTab === 'automl-quantum' && (
+            <AutoMLQuantumView
+              leaderboardData={leaderboardData}
+              onRefreshLeaderboard={loadLeaderboard}
+              onRefreshModels={loadModels}
+              onModelTrained={async (modelId) => {
+                await loadModels()
+                if (modelId) setSelectedPredictModelId(modelId)
+                setActiveTab('predict-lab')
+              }}
+              activeDataset={activeDataset}
+            />
+          )}
 
-        {activeTab === 'predict-lab' && (
-          <PredictLabView
-            models={models}
-            activeDataset={activeDataset}
-          />
-        )}
+          {activeTab === 'federated' && (
+            <FederatedView
+              clients={clients}
+              activeDataset={activeDataset}
+            />
+          )}
 
-        {activeTab === 'explainability' && (
-          <ExplainabilityView
-            models={models}
-            activeDataset={activeDataset}
-          />
-        )}
+          {activeTab === 'predict-lab' && (
+            <PredictLabView
+              models={models}
+              activeDataset={activeDataset}
+              initialModelId={selectedPredictModelId}
+            />
+          )}
 
-        {activeTab === 'privacy-security' && (
-          <PrivacySecurityView
-            clients={clients}
-          />
-        )}
+          {activeTab === 'explainability' && (
+            <ExplainabilityView
+              models={models}
+              activeDataset={activeDataset}
+            />
+          )}
 
-        {activeTab === 'model-registry' && (
-          <ModelRegistryView
-            models={models}
-            onRefreshModels={loadModels}
-          />
-        )}
-      </main>
+          {activeTab === 'privacy-security' && (
+            <PrivacySecurityView
+              clients={clients}
+            />
+          )}
 
-      {/* Professional Footer - Natural page flow, NOT covering content */}
-      <footer className="w-full border-t border-white/[0.08] bg-[#050812]/90 backdrop-blur-xl py-6 mt-auto">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-              <span className="font-mono text-slate-300 font-semibold">FastAPI Engine Online</span>
+          {activeTab === 'model-registry' && (
+            <ModelRegistryView
+              models={models}
+              onRefreshModels={loadModels}
+            />
+          )}
+        </main>
+
+        {/* Clean Light Footer */}
+        <footer className="w-full border-t border-slate-200 bg-white py-4 mt-auto">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span className="font-mono text-slate-700 font-medium">FastAPI Engine Online</span>
+              </div>
+              <span className="text-slate-300">•</span>
+              <div className="flex items-center gap-1.5 text-violet-700 font-mono">
+                <Atom className="w-3.5 h-3.5" />
+                <span>Qiskit Aer QAOA</span>
+              </div>
+              <span className="text-slate-300 hidden md:inline">•</span>
+              <div className="hidden md:flex items-center gap-1.5 text-blue-700 font-mono">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>DP-SGD ε=1.42</span>
+              </div>
             </div>
-            <span className="text-slate-600">•</span>
-            <div className="flex items-center gap-1.5 text-cyan-300 font-mono">
-              <Atom className="w-3.5 h-3.5" />
-              <span>Qiskit Aer QAOA</span>
-            </div>
-            <span className="text-slate-600 hidden md:inline">•</span>
-            <div className="hidden md:flex items-center gap-1.5 text-purple-300 font-mono">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>DP-SGD ε=1.42</span>
+
+            <div className="flex items-center gap-4">
+              <button
+                onClick={() => setIsGuideOpen(true)}
+                className="text-slate-500 hover:text-blue-600 transition-colors cursor-pointer flex items-center gap-1"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Quickstart Guide</span>
+              </button>
+              <span className="text-slate-300">•</span>
+              <span className="font-mono text-[11px] text-slate-500">
+                QFedAutoML Suite
+              </span>
             </div>
           </div>
-
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => setIsGuideOpen(true)}
-              className="text-slate-400 hover:text-cyan-300 transition-colors cursor-pointer flex items-center gap-1"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Quickstart Guide</span>
-            </button>
-            <span className="text-slate-600">•</span>
-            <span className="font-mono text-[11px] text-slate-400">
-              QFedAutoML Production Suite
-            </span>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       {/* Quickstart Operator Guide Modal */}
       <SimpleGuideModal
         isOpen={isGuideOpen}
         onClose={() => setIsGuideOpen(false)}
+      />
+
+      {/* Command Palette (Ctrl+K) */}
+      <CommandPalette
+        isOpen={isPaletteOpen}
+        onClose={() => setIsPaletteOpen(false)}
+        onSelectTab={setActiveTab}
+        onOpenGuide={() => setIsGuideOpen(true)}
       />
     </div>
   )

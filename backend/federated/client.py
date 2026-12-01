@@ -8,7 +8,7 @@ from typing import Any
 import flwr as fl
 import numpy as np
 import torch
-from sklearn.metrics import accuracy_score, f1_score
+from sklearn.metrics import accuracy_score, f1_score, r2_score
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -59,23 +59,32 @@ class FlowerTabularClient(fl.client.NumPyClient):
         in_features: int = 30,
         hidden_dim: int = 64,
         model_architecture: str = "tabular_nn",
+        num_classes: int = 2,
+        task_type: str = "classification",
         device: str | None = None
     ):
         self.client_id = client_id
         self.partition = partition
         self.device = torch.device(device if device else ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model_architecture = model_architecture
+        self.num_classes = num_classes
+        self.task_type = task_type
 
+        out_dim = 1 if task_type == "regression" else max(2, num_classes)
         if model_architecture == "transformer":
             self.model = TimeSeriesTransformerNN(
                 in_features=in_features,
                 d_model=32,
                 nhead=4,
                 num_layers=2,
-                num_classes=2
+                num_classes=out_dim
             ).to(self.device)
         else:
-            self.model = TabularPyTorchNN(in_features=in_features, hidden_dim=hidden_dim).to(self.device)
+            self.model = TabularPyTorchNN(
+                in_features=in_features,
+                hidden_dim=hidden_dim,
+                num_classes=out_dim
+            ).to(self.device)
 
 
     def get_parameters(self, config: dict[str, Any]) -> list[np.ndarray]:
@@ -95,11 +104,18 @@ class FlowerTabularClient(fl.client.NumPyClient):
 
         # Build DataLoader for client's private partition
         X_tensor = torch.tensor(self.partition.X_train, dtype=torch.float32)
-        y_tensor = torch.tensor(self.partition.y_train, dtype=torch.long)
-        dataset = TensorDataset(X_tensor, y_tensor)
-        loader = DataLoader(dataset, batch_size=min(batch_size, len(dataset)), shuffle=True)
+        if self.task_type == "regression":
+            y_tensor = torch.tensor(self.partition.y_train, dtype=torch.float32).unsqueeze(1)
+            criterion = nn.MSELoss()
+        else:
+            y_tensor = torch.tensor(self.partition.y_train, dtype=torch.long)
+            criterion = nn.CrossEntropyLoss()
 
-        criterion = nn.CrossEntropyLoss()
+        dataset = TensorDataset(X_tensor, y_tensor)
+        eff_batch = min(batch_size, max(2, len(dataset)))
+        drop_last = len(dataset) > eff_batch and (len(dataset) % eff_batch == 1)
+        loader = DataLoader(dataset, batch_size=eff_batch, shuffle=True, drop_last=drop_last)
+
         optimizer = torch.optim.Adam(self.model.parameters(), lr=lr)
 
         self.model.train()
@@ -109,6 +125,8 @@ class FlowerTabularClient(fl.client.NumPyClient):
 
         for _ in range(epochs):
             for batch_x, batch_y in loader:
+                if len(batch_x) < 2:
+                    continue
                 batch_x, batch_y = batch_x.to(self.device), batch_y.to(self.device)
                 optimizer.zero_grad()
                 outputs = self.model(batch_x)
@@ -117,10 +135,11 @@ class FlowerTabularClient(fl.client.NumPyClient):
                 optimizer.step()
 
                 total_loss += loss.item() * len(batch_y)
-                preds = outputs.argmax(dim=1)
-                correct += (preds == batch_y).sum().item()
+                if self.task_type != "regression":
+                    preds = outputs.argmax(dim=1)
+                    correct += (preds == batch_y).sum().item()
                 total_samples += len(batch_y)
-        
+
         updated_params = get_model_parameters(self.model)
 
         # Optional Differential Privacy: L2 clipping + calibrated Gaussian perturbation
@@ -133,7 +152,7 @@ class FlowerTabularClient(fl.client.NumPyClient):
             updated_params, _ = add_gaussian_noise(clipped_params, clip_norm=clip_norm, epsilon=epsilon, delta=delta)
 
         avg_loss = total_loss / max(1, total_samples)
-        train_acc = correct / max(1, total_samples)
+        train_acc = (correct / max(1, total_samples)) if self.task_type != "regression" else 0.0
 
         metrics = {
             "client_id": self.client_id,
@@ -152,8 +171,23 @@ class FlowerTabularClient(fl.client.NumPyClient):
         self.model.eval()
 
         X_val = torch.tensor(self.partition.X_val, dtype=torch.float32).to(self.device)
-        y_val = torch.tensor(self.partition.y_val, dtype=torch.long).to(self.device)
+        if self.task_type == "regression":
+            y_val = torch.tensor(self.partition.y_val, dtype=torch.float32).unsqueeze(1).to(self.device)
+            criterion = nn.MSELoss()
+            with torch.no_grad():
+                outputs = self.model(X_val)
+                val_loss = criterion(outputs, y_val).item()
+                preds = outputs.squeeze(1).cpu().numpy()
+                targets = y_val.squeeze(1).cpu().numpy()
+            r2 = float(r2_score(targets, preds)) if len(targets) > 1 else 0.0
+            metrics = {
+                "val_accuracy": max(0.0, r2),
+                "val_f1": max(0.0, r2),
+                "val_r2": r2
+            }
+            return float(val_loss), len(self.partition.X_val), metrics
 
+        y_val = torch.tensor(self.partition.y_val, dtype=torch.long).to(self.device)
         criterion = nn.CrossEntropyLoss()
         with torch.no_grad():
             outputs = self.model(X_val)
@@ -162,7 +196,7 @@ class FlowerTabularClient(fl.client.NumPyClient):
             targets = y_val.cpu().numpy()
 
         acc = float(accuracy_score(targets, preds))
-        f1 = float(f1_score(targets, preds, zero_division=0))
+        f1 = float(f1_score(targets, preds, average="weighted", zero_division=0))
 
         metrics = {
             "val_accuracy": acc,

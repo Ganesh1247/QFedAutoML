@@ -70,45 +70,72 @@ def _validate_and_profile(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
             detail=f"Dataset too small: {len(df)} rows. Minimum 50 rows required."
         )
 
-    # Auto-drop non-numeric feature columns
-    non_numeric = [c for c in feature_cols if not pd.api.types.is_numeric_dtype(df[c])]
-    if non_numeric:
-        df = df.drop(columns=non_numeric)
-        feature_cols = [c for c in feature_cols if c not in non_numeric]
+    # Encode low-cardinality categorical feature columns (<= 50 unique values, e.g. ocean_proximity);
+    # only drop high-cardinality non-numeric columns (e.g. free text / IDs).
+    categorical_mappings: dict[str, dict[str, int]] = {}
+    dropped_non_numeric: list[str] = []
+    for c in list(feature_cols):
+        if not pd.api.types.is_numeric_dtype(df[c]):
+            n_uniq = int(df[c].dropna().nunique())
+            if 1 <= n_uniq <= 50:
+                cats = sorted([str(x) for x in df[c].dropna().unique()])
+                mapping = {cat: idx for idx, cat in enumerate(cats)}
+                categorical_mappings[c] = mapping
+                df[c] = df[c].astype(str).map(mapping).fillna(0).astype(float)
+            else:
+                dropped_non_numeric.append(c)
+
+    if dropped_non_numeric:
+        df = df.drop(columns=dropped_non_numeric)
+        feature_cols = [c for c in feature_cols if c not in dropped_non_numeric]
 
     if len(feature_cols) < 2:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="After dropping non-numeric columns, fewer than 2 features remain."
+            detail="After dropping high-cardinality non-numeric columns, fewer than 2 features remain."
         )
 
-    # Validate target column — convert string labels or continuous targets to classification classes
+    # Drop rows with NaN in target first
+    df = df.dropna(subset=[target_col]).copy()
+
+    # Detect task type: classification vs regression
     y = df[target_col]
     class_labels = None
+    target_stats = None
+    task_type = "classification"
+
     if not pd.api.types.is_numeric_dtype(y):
         classes = sorted([str(x) for x in y.dropna().unique()])
         class_labels = [str(lbl) for lbl in classes]
         label_map = {lbl: idx for idx, lbl in enumerate(classes)}
-        df[target_col] = y.astype(str).map(label_map)
+        df[target_col] = y.astype(str).map(label_map).astype(int)
     else:
-        # If numeric but continuous (>10 unique values), binarize by median for robust classification
-        n_unique = df[target_col].nunique()
-        if n_unique > 10:
-            med_val = float(df[target_col].median())
-            med_fmt = f"{med_val:.1f}" if med_val != int(med_val) else f"{int(med_val)}"
-            class_labels = [f"≤ {med_fmt} (Standard)", f"> {med_fmt} (High)"]
-            df[target_col] = (df[target_col] > med_val).astype(int)
-
-    unique_classes = sorted(df[target_col].dropna().unique().astype(int).tolist())
-    num_classes = len(unique_classes)
-
-    # Drop rows with NaN in target
-    df = df.dropna(subset=[target_col])
+        n_unique = int(df[target_col].nunique())
+        is_float_target = pd.api.types.is_float_dtype(df[target_col]) and not np.allclose(
+            df[target_col].dropna(), np.round(df[target_col].dropna())
+        )
+        if n_unique > 15 or is_float_target:
+            # Continuous numeric target -> Regression
+            task_type = "regression"
+            df[target_col] = df[target_col].astype(float)
+            target_stats = {
+                "min": round(float(df[target_col].min()), 4),
+                "max": round(float(df[target_col].max()), 4),
+                "mean": round(float(df[target_col].mean()), 4),
+                "median": round(float(df[target_col].median()), 4),
+            }
+        else:
+            # Discrete numeric classes (e.g. 0/1 or 3..8) -> Classification
+            classes = sorted(df[target_col].dropna().unique().tolist())
+            class_labels = [
+                str(int(c)) if float(c).is_integer() else str(round(float(c), 4))
+                for c in classes
+            ]
+            label_map = {c: idx for idx, c in enumerate(classes)}
+            df[target_col] = df[target_col].map(label_map).astype(int)
 
     # Fill NaN features with column mean
     df[feature_cols] = df[feature_cols].fillna(df[feature_cols].mean())
-
-    class_counts = df[target_col].value_counts().sort_index().to_dict()
 
     # Calculate real-world feature statistics for bounded sliders
     feature_stats = {}
@@ -124,24 +151,46 @@ def _validate_and_profile(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
             "step": round(max(0.01, (mx - mn) / 100.0), 2)
         }
 
-    # Calculate typical representative feature values per class for quick testing presets
-    sample_presets = {}
-    for c_idx, c_val in enumerate(unique_classes):
-        c_label = class_labels[c_idx] if class_labels and c_idx < len(class_labels) else f"Class {c_val}"
-        class_rows = df[df[target_col] == c_val]
-        if len(class_rows) > 0:
-            sample_presets[c_label] = [round(float(class_rows[col].median()), 2) for col in feature_cols]
+    if task_type == "regression":
+        unique_classes = []
+        num_classes = 0
+        class_counts = {}
+        q25 = float(df[target_col].quantile(0.25))
+        q75 = float(df[target_col].quantile(0.75))
+        low_rows = df[df[target_col] <= q25]
+        mid_rows = df[(df[target_col] > q25) & (df[target_col] < q75)]
+        high_rows = df[df[target_col] >= q75]
+        sample_presets = {}
+        if len(low_rows) > 0:
+            sample_presets[f"Low ({round(q25, 2)})"] = [round(float(low_rows[col].median()), 2) for col in feature_cols]
+        if len(mid_rows) > 0:
+            sample_presets[f"Median ({round(target_stats['median'], 2)})"] = [round(float(mid_rows[col].median()), 2) for col in feature_cols]
+        if len(high_rows) > 0:
+            sample_presets[f"High ({round(q75, 2)})"] = [round(float(high_rows[col].median()), 2) for col in feature_cols]
+    else:
+        unique_classes = sorted(df[target_col].dropna().unique().astype(int).tolist())
+        num_classes = len(unique_classes)
+        class_counts = df[target_col].value_counts().sort_index().to_dict()
+        sample_presets = {}
+        for c_idx, c_val in enumerate(unique_classes):
+            c_label = class_labels[c_idx] if class_labels and c_idx < len(class_labels) else f"Class {c_val}"
+            class_rows = df[df[target_col] == c_val]
+            if len(class_rows) > 0:
+                sample_presets[c_label] = [round(float(class_rows[col].median()), 2) for col in feature_cols]
 
     return {
         "df": df,
         "feature_cols": feature_cols,
         "num_features": len(feature_cols),
         "num_samples": len(df),
+        "task_type": task_type,
+        "target_stats": target_stats,
         "num_classes": num_classes,
         "classes": unique_classes,
         "class_labels": class_labels,
         "class_distribution": {int(k): int(v) for k, v in class_counts.items()},
-        "dropped_non_numeric": non_numeric,
+        "dropped_non_numeric": dropped_non_numeric,
+        "categorical_mappings": categorical_mappings,
         "feature_stats": feature_stats,
         "sample_presets": sample_presets,
     }
@@ -206,11 +255,14 @@ async def upload_dataset(
         "feature_columns": profile["feature_cols"],
         "num_samples": profile["num_samples"],
         "num_features": profile["num_features"],
+        "task_type": profile["task_type"],
+        "target_stats": profile["target_stats"],
         "num_classes": profile["num_classes"],
         "classes": profile["classes"],
         "class_labels": profile["class_labels"],
         "class_distribution": profile["class_distribution"],
         "dropped_non_numeric": profile["dropped_non_numeric"],
+        "categorical_mappings": profile["categorical_mappings"],
         "feature_stats": profile["feature_stats"],
         "sample_presets": profile["sample_presets"],
     }
@@ -227,20 +279,37 @@ async def upload_dataset(
     # Immediately fit a production baseline model for this new dataset
     try:
         splits = load_starter_tabular_dataset()
-        m = XGBoostModel(n_estimators=50, max_depth=4, random_state=42)
+        task_type = splits.task_type
+        m = XGBoostModel(n_estimators=50, max_depth=4, random_state=42, task_type=task_type)
         m.fit(splits.X_train, splits.y_train)
 
         # Demote previous production models
         db.query(ModelVersion).filter(ModelVersion.is_production == True).update({ModelVersion.is_production: False})
 
         # Register new active production model
-        acc = float(round(m.score(splits.X_val, splits.y_val) if hasattr(m, "score") else 0.95, 3))
+        from backend.evaluation.metrics import evaluate_model_performance
+        perf = evaluate_model_performance(m, splits.X_val, splits.y_val, task_type=task_type)
+        val_metrics = (
+            {"r2": round(float(perf.r2 or 0.0), 4), "rmse": round(float(perf.rmse or 0.0), 4), "accuracy": round(float(perf.accuracy), 4)}
+            if task_type == "regression"
+            else {"accuracy": round(float(perf.accuracy), 4), "f1": round(float(perf.f1), 4)}
+        )
+        upload_model_name = f"{safe_name}-XGBoost-Production"
+        existing_cnt = db.query(ModelVersion).filter(ModelVersion.model_name == upload_model_name).count()
+        upload_ver = f"v1.0.{existing_cnt + 1}"
+        while db.query(ModelVersion).filter(
+            ModelVersion.model_name == upload_model_name,
+            ModelVersion.version == upload_ver
+        ).first() is not None:
+            existing_cnt += 1
+            upload_ver = f"v1.0.{existing_cnt + 1}"
+
         new_ver = ModelVersion(
-            model_name=f"{safe_name}-XGBoost-Production",
-            version="v1.0.0",
+            model_name=upload_model_name,
+            version=upload_ver,
             architecture_type="xgboost",
-            hyperparameters={"n_estimators": 50, "max_depth": 4},
-            validation_metrics={"accuracy": acc},
+            hyperparameters={"n_estimators": 50, "max_depth": 4, "task_type": task_type},
+            validation_metrics=val_metrics,
             is_production=True,
             created_at=datetime.now(UTC)
         )
@@ -330,6 +399,8 @@ def get_active_dataset():
         "feature_columns": feature_cols,
         "num_samples": bc.data.shape[0],
         "num_features": bc.data.shape[1],
+        "task_type": "classification",
+        "target_stats": None,
         "num_classes": 2,
         "classes": [0, 1],
         "class_labels": ["Benign", "Malignant"],

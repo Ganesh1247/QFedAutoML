@@ -54,15 +54,20 @@ class FederatedRoundManager:
             feature_names = [f"sensor_axis_{i}" for i in range(num_features)]
             X_data = seq_splits.X_train
             y_data = seq_splits.y_train
+            task_type = "classification"
+            num_classes = 2
         else:
             splits = load_starter_tabular_dataset()
-            dataset_name = "breast_cancer_tabular"
+            dataset_name = f"{splits.target_name}_tabular"
             num_samples = splits.num_samples
             num_features = splits.num_features
             target_name = splits.target_name
             feature_names = splits.feature_names
             X_data = splits.X_train
             y_data = splits.y_train
+            task_type = splits.task_type
+            import numpy as np
+            num_classes = 1 if task_type == "regression" else max(2, int(len(np.unique(y_data))))
 
         # Check or create dataset record
         dataset_rec = db.query(Dataset).filter(Dataset.name == dataset_name).first()
@@ -79,8 +84,8 @@ class FederatedRoundManager:
             db.commit()
             db.refresh(dataset_rec)
 
-        # Partition data
-        if partition_mode == "iid":
+        # Partition data (use IID for regression since Dirichlet is class-based)
+        if partition_mode == "iid" or task_type == "regression":
             partitions = partition_data_iid(
                 X_data, y_data, num_clients=num_clients
             )
@@ -125,6 +130,8 @@ class FederatedRoundManager:
             batch_size=batch_size,
             learning_rate=learning_rate,
             model_architecture=model_architecture,
+            num_classes=num_classes,
+            task_type=task_type,
             experiment_id=exp.id,
             db=db
         )

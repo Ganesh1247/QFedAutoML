@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import optuna
 from optuna.samplers import RandomSampler, TPESampler
-from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
+from sklearn.metrics import accuracy_score, f1_score, r2_score, roc_auc_score
 
 from backend.models.classical_models import (
     build_classical_model,
@@ -28,7 +28,8 @@ def optimize_hyperparameters(
     metric: str = "roc_auc",
     n_trials: int = 5,
     sampler_type: str = "tpe",
-    random_state: int = 42
+    random_state: int = 42,
+    task_type: str = "classification"
 ) -> dict[str, Any]:
     """
     Execute classical HPO study using Optuna.
@@ -49,15 +50,15 @@ def optimize_hyperparameters(
     def objective(trial: optuna.Trial) -> float:
         if model_type_clean in ["xgboost", "xgb"]:
             params = {
-                "n_estimators": trial.suggest_int("n_estimators", 30, 150, step=20),
-                "max_depth": trial.suggest_int("max_depth", 2, 6),
-                "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+                "n_estimators": trial.suggest_int("n_estimators", 50, 250, step=25),
+                "max_depth": trial.suggest_int("max_depth", 3, 8),
+                "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.3, log=True),
                 "random_state": random_state
             }
         elif model_type_clean in ["random_forest", "rf"]:
             params = {
-                "n_estimators": trial.suggest_int("n_estimators", 30, 150, step=20),
-                "max_depth": trial.suggest_int("max_depth", 2, 8),
+                "n_estimators": trial.suggest_int("n_estimators", 50, 250, step=25),
+                "max_depth": trial.suggest_int("max_depth", 3, 12),
                 "random_state": random_state
             }
         elif model_type_clean in ["logistic_regression", "lr"]:
@@ -68,15 +69,20 @@ def optimize_hyperparameters(
         else:
             raise ValueError(f"Unsupported model type for HPO: {model_type}")
 
-        model = build_classical_model(model_type=model_type_clean, **params)
+        model = build_classical_model(model_type=model_type_clean, task_type=task_type, **params)
         model.fit(X_train, y_train)
 
         # Evaluate on validation split
-        if metric == "roc_auc":
+        if task_type == "regression":
+            preds = model.predict(X_val)
+            score = float(r2_score(y_val, preds))
+        elif metric == "roc_auc":
             try:
                 probs = model.predict_proba(X_val)
                 if probs.ndim == 2 and probs.shape[1] == 2:
                     score = float(roc_auc_score(y_val, probs[:, 1]))
+                elif probs.ndim == 2 and probs.shape[1] > 2:
+                    score = float(roc_auc_score(y_val, probs, multi_class="ovr", average="weighted"))
                 else:
                     score = float(roc_auc_score(y_val, probs))
             except (ValueError, AttributeError, IndexError):
@@ -84,7 +90,7 @@ def optimize_hyperparameters(
                 score = float(accuracy_score(y_val, preds))
         elif metric == "f1":
             preds = model.predict(X_val)
-            score = float(f1_score(y_val, preds, zero_division=0))
+            score = float(f1_score(y_val, preds, average="weighted", zero_division=0))
         else:
             preds = model.predict(X_val)
             score = float(accuracy_score(y_val, preds))
@@ -115,7 +121,7 @@ def optimize_hyperparameters(
     best_score = float(study.best_value)
 
     # Train final best model
-    best_model = build_classical_model(model_type=model_type_clean, random_state=random_state, **best_params)
+    best_model = build_classical_model(model_type=model_type_clean, task_type=task_type, random_state=random_state, **best_params)
     best_model.fit(X_train, y_train)
 
     return {

@@ -51,11 +51,14 @@ class LIMEExplainer:
         weights = np.exp(-(distances ** 2) / (2.0 * (width ** 2)))
 
         # 4. Query Blackbox Model predictions on perturbed samples
-        if hasattr(model, "predict_proba"):
-            probs = model.predict_proba(perturbed_samples)
-            y_target = probs[:, 1] if probs.ndim == 2 and probs.shape[1] > 1 else probs.ravel()
-            inst_pred_prob = float(probs[0, 1] if probs.ndim == 2 and probs.shape[1] > 1 else probs[0])
-        else:
+        try:
+            if hasattr(model, "predict_proba") and getattr(model, "task_type", "classification") != "regression":
+                probs = model.predict_proba(perturbed_samples)
+                y_target = probs[:, 1] if probs.ndim == 2 and probs.shape[1] > 1 else probs.ravel()
+                inst_pred_prob = float(probs[0, 1] if probs.ndim == 2 and probs.shape[1] > 1 else probs[0])
+            else:
+                raise AttributeError("Use predict for regression")
+        except (AttributeError, NotImplementedError, ValueError):
             preds = model.predict(perturbed_samples)
             y_target = preds.ravel().astype(np.float64)
             inst_pred_prob = float(preds[0])

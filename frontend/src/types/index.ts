@@ -66,8 +66,10 @@ export interface TrainingRoundMetrics {
 export interface PredictionResult {
   prediction: number
   predicted_label: string
+  task_type?: 'classification' | 'regression'
+  target_stats?: { min: number; max: number; mean: number; median: number } | null
   probabilities: number[]
-  class_probabilities?: Record<string, number>
+  class_probabilities?: Record<string, number> | null
   class_breakdown?: { label: string; probability: number }[]
   confidence_score: number
   latency_ms: number

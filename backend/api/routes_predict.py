@@ -52,8 +52,10 @@ class PredictRequest(BaseModel):
 
 
 class PredictResponse(BaseModel):
-    prediction: int
+    prediction: float | int
     predicted_label: str
+    task_type: str = "classification"
+    target_stats: dict[str, float] | None = None
     probabilities: list[float]
     class_probabilities: dict[str, float] | None = None
     confidence_score: float
@@ -110,12 +112,18 @@ def run_prediction(
         db.refresh(target_model_ver)
 
     # 2. Run Inference
-    pred_val = 0
-    probabilities: list[float] = [0.5, 0.5]
-    confidence = 0.5
+    from backend.api.routes_datasets import _read_active
+    active_ds = _read_active()
+    task_type = active_ds.get("task_type", "classification") if active_ds else "classification"
+    target_stats = active_ds.get("target_stats") if active_ds else None
+
+    pred_val: float | int = 0
+    probabilities: list[float] = []
+    confidence = 1.0
 
     if req.sequence is not None:
         # Time-Series Sequence Inference
+        task_type = "classification"
         seq_arr = np.array(req.sequence, dtype=np.float32)
         if seq_arr.ndim == 2:
             seq_tensor = torch.tensor(seq_arr, dtype=torch.float32).unsqueeze(0)
@@ -137,6 +145,7 @@ def run_prediction(
 
         # Retrieve dataset splits
         splits = load_starter_tabular_dataset()
+        task_type = splits.task_type
         active_dim = splits.X_train.shape[1]
 
         # Normalize features using the active fitted preprocessor
@@ -150,21 +159,37 @@ def run_prediction(
         else:
             feat_scaled = feat_arr
 
-        # Retrieve or train model instance matching the active dataset's dimension
+        # Retrieve or train model instance matching the active dataset's dimension & task_type
         selected_indices = None
         if target_model_ver.hyperparameters and isinstance(target_model_ver.hyperparameters, dict):
             selected_indices = target_model_ver.hyperparameters.get("selected_indices")
 
         model_instance = _MODEL_CACHE.get(target_model_ver.id)
-        # If model is missing or was trained on a different dataset with different feature count:
-        if model_instance is None or getattr(model_instance, "n_features_in_", active_dim) != active_dim:
+        cached_task = getattr(model_instance, "task_type", None) if model_instance is not None else None
+        expected_fit_dim = len(selected_indices) if (selected_indices and len(selected_indices) > 0) else active_dim
+        # If model is missing, trained on a different feature count, or trained for a different task type:
+        if (
+            model_instance is None
+            or getattr(model_instance, "n_features_in_", expected_fit_dim) != expected_fit_dim
+            or cached_task != task_type
+        ):
             if target_model_ver.architecture_type == "xgboost" and not target_model_ver.hyperparameters:
-                model_instance = XGBoostModel(n_estimators=50, max_depth=4, random_state=42)
+                model_instance = XGBoostModel(
+                    n_estimators=50,
+                    max_depth=4,
+                    random_state=42,
+                    task_type=task_type
+                )
                 model_instance.fit(splits.X_train, splits.y_train)
             else:
-                hp = {k: v for k, v in (target_model_ver.hyperparameters or {}).items() if k != "selected_indices"}
+                hp = {
+                    k: v
+                    for k, v in (target_model_ver.hyperparameters or {}).items()
+                    if k not in ("selected_indices", "task_type")
+                }
                 model_instance = build_classical_model(
                     model_type=target_model_ver.architecture_type,
+                    task_type=task_type,
                     **hp
                 )
                 if selected_indices and len(selected_indices) > 0 and max(selected_indices) < splits.X_train.shape[1]:
@@ -193,34 +218,40 @@ def run_prediction(
                 feat_input = feat_scaled
 
         preds = model_instance.predict(feat_input)
-        pred_val = int(preds[0])
 
-        if hasattr(model_instance, "predict_proba"):
-            probs = model_instance.predict_proba(feat_input)[0]
-            probabilities = [round(float(p), 4) for p in probs]
-            confidence = float(max(probabilities))
-        else:
-            probabilities = [1.0 if i == pred_val else 0.0 for i in range(2)]
+        if task_type == "regression":
+            pred_val = round(float(preds[0]), 4)
+            probabilities = []
             confidence = 1.0
+        else:
+            pred_val = int(preds[0])
+            if hasattr(model_instance, "predict_proba"):
+                probs = model_instance.predict_proba(feat_input)[0]
+                probabilities = [round(float(p), 4) for p in probs]
+                confidence = float(max(probabilities))
+            else:
+                probabilities = [1.0 if i == pred_val else 0.0 for i in range(2)]
+                confidence = 1.0
 
     latency_ms = float((time.perf_counter() - t_start) * 1000.0)
-    
-    # Resolve real class label and probability distribution map
-    from backend.api.routes_datasets import _read_active
-    active_ds = _read_active()
-    class_labels = active_ds.get("class_labels") if active_ds else None
-    if not class_labels:
-        class_labels = ["Benign / Class 0", "Malignant / Class 1"]
 
-    if 0 <= pred_val < len(class_labels):
-        predicted_label = class_labels[pred_val]
+    if task_type == "regression":
+        predicted_label = f"{pred_val:.2f}" if abs(pred_val) < 10000 else f"{pred_val:,.2f}"
+        class_probabilities = None
     else:
-        predicted_label = f"Class {pred_val}"
+        class_labels = active_ds.get("class_labels") if active_ds else None
+        if not class_labels:
+            class_labels = ["Benign", "Malignant"]
 
-    class_probabilities: dict[str, float] = {}
-    for idx, lbl in enumerate(class_labels):
-        if idx < len(probabilities):
-            class_probabilities[lbl] = probabilities[idx]
+        if 0 <= int(pred_val) < len(class_labels):
+            predicted_label = str(class_labels[int(pred_val)])
+        else:
+            predicted_label = str(pred_val)
+
+        class_probabilities = {}
+        for idx, lbl in enumerate(class_labels):
+            if idx < len(probabilities):
+                class_probabilities[str(lbl)] = probabilities[idx]
 
     arch_name = "TimeSeriesTransformer" if req.sequence is not None else target_model_ver.architecture_type
 
@@ -229,7 +260,12 @@ def run_prediction(
     prediction_record = Prediction(
         model_version_id=target_model_ver.id,
         input_data=input_payload,
-        prediction_output={"prediction": pred_val, "label": predicted_label, "probabilities": probabilities},
+        prediction_output={
+            "prediction": pred_val,
+            "label": predicted_label,
+            "task_type": task_type,
+            "probabilities": probabilities,
+        },
         confidence_score=confidence,
         latency_ms=round(latency_ms, 3),
         timestamp=datetime.now(UTC)
@@ -240,6 +276,8 @@ def run_prediction(
     return {
         "prediction": pred_val,
         "predicted_label": predicted_label,
+        "task_type": task_type,
+        "target_stats": target_stats,
         "probabilities": probabilities,
         "class_probabilities": class_probabilities,
         "confidence_score": round(confidence, 4),

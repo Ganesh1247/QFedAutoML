@@ -1,18 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Upload,
-  Database,
   CheckCircle2,
   XCircle,
   RotateCcw,
   Loader2,
-  AlertTriangle,
-  ChevronDown,
   FileSpreadsheet,
-  Trash2,
-  Sparkles,
-  Layers,
-  Activity
+  Sparkles
 } from 'lucide-react'
 import {
   peekCsvHeaders,
@@ -71,12 +65,15 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
     }
   }, [])
 
-  const onDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragOver(false)
-    const file = e.dataTransfer.files?.[0]
-    if (file) handleFileSelect(file)
-  }, [handleFileSelect])
+  const onDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault()
+      setDragOver(false)
+      const file = e.dataTransfer.files?.[0]
+      if (file) handleFileSelect(file)
+    },
+    [handleFileSelect]
+  )
 
   const onInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -121,7 +118,9 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
       setSelectedFile(null)
       setColumns([])
       setTargetColumn('')
-      setSuccessMsg('Reset complete: Platform restored to built-in Wisconsin Breast Cancer dataset.')
+      setSuccessMsg(
+        'Reset complete: Platform restored to built-in Wisconsin Breast Cancer dataset.'
+      )
       onDatasetChange?.()
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to reset dataset.')
@@ -133,112 +132,125 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
   const isCustom = activeDataset?.source === 'user_upload'
 
   return (
-    <section className="glass-panel p-6 sm:p-7 space-y-6 relative overflow-hidden">
-      {/* Background ambient glow */}
-      <div className="absolute -top-24 -right-24 w-80 h-80 rounded-full bg-cyan-500/10 blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-24 -left-24 w-80 h-80 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
-
+    <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-card space-y-5">
       {/* Panel Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500/20 to-purple-500/20 border border-cyan-500/30 flex items-center justify-center shadow-[0_0_15px_rgba(6,182,212,0.2)]">
-            <FileSpreadsheet className="w-5 h-5 text-cyan-400" />
+          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5 text-blue-600" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="font-display font-bold text-base text-white tracking-wide">
-                Dataset Ingestion & Machine Telemetry Port
+              <h3 className="font-display font-bold text-base text-slate-900">
+                Dataset Ingestion &amp; Registry
               </h3>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950/70 border border-cyan-500/40 text-cyan-300 font-semibold">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 font-semibold">
                 CSV ENGINE
               </span>
             </div>
-            <p className="text-xs text-slate-400">
-              Hot-swap custom classification datasets for Quantum QAOA feature selection &amp; Federated training
+            <p className="text-xs text-slate-500">
+              Hot-swap custom classification datasets for Quantum QAOA feature selection &amp;
+              Federated training
             </p>
           </div>
         </div>
 
         {/* Current State Indicator */}
-        <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-          <span className={`w-2.5 h-2.5 rounded-full ${isCustom ? 'bg-purple-400 shadow-[0_0_8px_rgba(168,85,247,0.7)] animate-pulse' : 'bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.7)]'}`} />
-          <span className="text-xs font-mono font-medium text-slate-200">
-            {isCustom ? 'Custom CSV Active' : 'Starter Dataset Active'}
-          </span>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-mono text-emerald-800">
+            <span>Local Disk Only (No Cloud)</span>
+          </div>
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
+            <span
+              className={`w-2 h-2 rounded-full ${isCustom ? 'bg-violet-600' : 'bg-emerald-500'}`}
+            />
+            <span className="text-xs font-mono font-medium text-slate-700">
+              {isCustom ? 'Custom CSV Active' : 'Starter Dataset Active'}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Active Dataset Inspection Glass Card */}
-      <div className="glass-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
-          <div className="flex items-center gap-2">
-            <span className="text-cyan-400 text-xs font-mono font-semibold flex items-center gap-1">
+      {/* Active Dataset Summary Card */}
+      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-blue-700 text-xs font-mono font-semibold flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5" /> MOUNTED REGISTRY:
             </span>
-            <span className="font-mono text-xs font-bold text-white bg-white/[0.05] px-2.5 py-1 rounded-md border border-white/[0.08]">
+            <span className="font-mono text-xs font-semibold text-slate-900 bg-white px-2.5 py-1 rounded-md border border-slate-200">
               {activeDataset?.filename || 'Wisconsin Diagnostic Breast Cancer (sklearn 569x30)'}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            {isCustom && (
-              <button
-                onClick={handleReset}
-                disabled={resetting}
-                className="btn-glass px-3 py-1.5 text-xs font-mono text-rose-300 hover:text-rose-100 flex items-center gap-1.5 cursor-pointer"
-                title="Restore default starter dataset"
-              >
-                {resetting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                <span>Restore Built-In</span>
-              </button>
-            )}
-          </div>
+          {isCustom && (
+            <button
+              onClick={handleReset}
+              disabled={resetting}
+              className="btn-secondary px-3 py-1.5 text-xs font-mono text-rose-700 border-rose-200 hover:bg-rose-50 flex items-center gap-1.5 cursor-pointer"
+              title="Restore default starter dataset"
+            >
+              {resetting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>Restore Built-In</span>
+            </button>
+          )}
         </div>
 
         {/* Metrics Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
-          <div className="bg-black/40 p-3 rounded-xl border border-white/[0.06]">
-            <span className="text-[10px] text-slate-400 block uppercase">Sample Rows (N)</span>
-            <span className="text-base font-bold text-cyan-300">
+          <div className="bg-white p-3 rounded-lg border border-slate-200">
+            <span className="text-[10px] text-slate-500 block uppercase">Sample Rows (N)</span>
+            <span className="text-base font-bold text-slate-900 tabular-nums">
               {activeDataset ? activeDataset.num_samples.toLocaleString() : '569'}
             </span>
           </div>
 
-          <div className="bg-black/40 p-3 rounded-xl border border-white/[0.06]">
-            <span className="text-[10px] text-slate-400 block uppercase">Features (K)</span>
-            <span className="text-base font-bold text-cyan-300">
+          <div className="bg-white p-3 rounded-lg border border-slate-200">
+            <span className="text-[10px] text-slate-500 block uppercase">Features (K)</span>
+            <span className="text-base font-bold text-blue-700 tabular-nums">
               {activeDataset ? activeDataset.num_features : '30'} cols
             </span>
           </div>
 
-          <div className="bg-black/40 p-3 rounded-xl border border-white/[0.06]">
-            <span className="text-[10px] text-slate-400 block uppercase">Target Label</span>
-            <span className="text-base font-bold text-emerald-400 truncate block">
+          <div className="bg-white p-3 rounded-lg border border-slate-200">
+            <span className="text-[10px] text-slate-500 block uppercase">Target Label</span>
+            <span className="text-base font-bold text-emerald-700 truncate block">
               {activeDataset ? activeDataset.target_column : 'diagnosis'}
             </span>
           </div>
 
-          <div className="bg-black/40 p-3 rounded-xl border border-white/[0.06]">
-            <span className="text-[10px] text-slate-400 block uppercase">Classes / Task</span>
-            <span className="text-base font-bold text-purple-300">
-              {activeDataset?.num_classes || 2} Classes
+          <div className="bg-white p-3 rounded-lg border border-slate-200">
+            <span className="text-[10px] text-slate-500 block uppercase">Task Type</span>
+            <span className="text-base font-bold text-violet-700 capitalize">
+              {activeDataset?.task_type === 'regression'
+                ? 'Regression'
+                : `${activeDataset?.num_classes || 2} Classes`}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Upload Well & Target Column Selector */}
+      {/* Upload Dropzone & Target Column Selector */}
       <div className="space-y-4">
-        {/* Drag & Drop Glass Well */}
         <div
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragOver(true)
+          }}
           onDragLeave={() => setDragOver(false)}
           onDrop={onDrop}
-          onClick={() => { playTactileClick('button'); fileInputRef.current?.click() }}
-          className={`p-7 sm:p-9 rounded-2xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 border-dashed ${
+          onClick={() => {
+            playTactileClick('button')
+            fileInputRef.current?.click()
+          }}
+          className={`p-7 rounded-xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 border-dashed ${
             dragOver
-              ? 'border-cyan-400 bg-cyan-950/20 shadow-[0_0_20px_rgba(6,182,212,0.2)]'
-              : 'border-white/[0.12] bg-white/[0.02] hover:bg-white/[0.04] hover:border-cyan-500/50'
+              ? 'border-blue-500 bg-blue-50'
+              : 'border-slate-300 bg-slate-50/70 hover:bg-slate-50 hover:border-blue-400'
           }`}
         >
           <input
@@ -249,27 +261,31 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
             className="hidden"
           />
 
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-cyan-500/20 via-indigo-500/20 to-purple-500/20 border border-cyan-500/30 flex items-center justify-center mb-3 shadow-[0_0_15px_rgba(6,182,212,0.2)]">
-            <Upload className="w-7 h-7 text-cyan-400" />
+          <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 shadow-2xs flex items-center justify-center mb-3">
+            <Upload className="w-5 h-5 text-blue-600" />
           </div>
 
           {selectedFile ? (
-            <div className="space-y-1.5">
-              <span className="text-sm font-bold text-white font-mono flex items-center justify-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+            <div className="space-y-1">
+              <span className="text-sm font-semibold text-slate-900 font-mono flex items-center justify-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                 {selectedFile.name}
               </span>
-              <p className="text-xs text-slate-400 font-mono">
+              <p className="text-xs text-slate-500 font-mono">
                 {(selectedFile.size / 1024).toFixed(1)} KB — Click to choose a different CSV
               </p>
             </div>
           ) : (
-            <div className="space-y-1.5">
-              <span className="text-sm font-semibold text-slate-200">
-                Drag &amp; Drop any CSV dataset here, or <span className="text-cyan-400 underline underline-offset-4 font-bold">browse files</span>
+            <div className="space-y-1">
+              <span className="text-sm font-medium text-slate-700">
+                Drag &amp; drop any CSV dataset here, or{' '}
+                <span className="text-blue-600 underline underline-offset-4 font-semibold">
+                  browse files
+                </span>
               </span>
-              <p className="text-xs text-slate-400">
-                Supports any tabular classification dataset (e.g. Healthcare, Weather, Finance, Sensor Telemetry)
+              <p className="text-xs text-slate-500">
+                Supports any tabular classification dataset (Healthcare, Weather, Finance, Sensor
+                Telemetry)
               </p>
             </div>
           )}
@@ -277,56 +293,60 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
 
         {/* Selected File: Column Preview & Target Selector */}
         {selectedFile && (
-          <div className="glass-card p-5 space-y-4 animate-in fade-in duration-200">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4 animate-fadeIn">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <label className="text-xs font-mono font-bold uppercase text-slate-300 block mb-1">
+                <label className="text-xs font-mono font-bold uppercase text-slate-700 block mb-0.5">
                   1. Choose Classification Target Column
                 </label>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-500">
                   Select the column that represents the prediction outcome/label
                 </p>
               </div>
 
               {peekLoading ? (
-                <div className="flex items-center gap-2 text-xs text-cyan-400 font-mono">
+                <div className="flex items-center gap-2 text-xs text-blue-600 font-mono">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>Inspecting columns...</span>
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
-                  <select
-                    value={targetColumn}
-                    onChange={(e) => { playTactileClick('switch'); setTargetColumn(e.target.value) }}
-                    className="bg-black/50 border border-white/[0.15] text-cyan-300 rounded-xl px-3.5 py-2 text-xs font-mono font-bold focus:outline-none focus:border-cyan-400 shadow-inner"
-                  >
-                    {columns.map((c) => (
-                      <option key={c} value={c} className="bg-slate-900 text-white">
-                        Target: {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <select
+                  value={targetColumn}
+                  onChange={(e) => {
+                    playTactileClick('switch')
+                    setTargetColumn(e.target.value)
+                  }}
+                  className="glass-input px-3.5 py-2 text-xs font-mono font-semibold text-slate-900"
+                >
+                  {columns.map((c) => (
+                    <option key={c} value={c}>
+                      Target: {c}
+                    </option>
+                  ))}
+                </select>
               )}
             </div>
 
-            {/* Target Column Info Banner */}
             {targetColumn && (
-              <div className="bg-white/[0.03] p-3.5 rounded-xl border border-white/[0.08] text-xs font-mono flex items-center justify-between text-slate-300">
+              <div className="bg-white p-3 rounded-lg border border-slate-200 text-xs font-mono flex items-center justify-between text-slate-600">
                 <span>
-                  Feature columns: <strong>{columns.filter(c => c !== targetColumn).length}</strong> detected
+                  Feature columns:{' '}
+                  <strong className="text-slate-900">
+                    {columns.filter((c) => c !== targetColumn).length}
+                  </strong>{' '}
+                  detected
                 </span>
-                <span className="text-emerald-400 font-semibold">
-                  Target: {targetColumn}
-                </span>
+                <span className="text-emerald-700 font-semibold">Target: {targetColumn}</span>
               </div>
             )}
 
-            {/* Action Bar */}
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/[0.06]">
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
               <button
-                onClick={() => { setSelectedFile(null); setColumns([]) }}
-                className="btn-glass px-4 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
+                onClick={() => {
+                  setSelectedFile(null)
+                  setColumns([])
+                }}
+                className="btn-secondary px-4 py-2 text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -334,7 +354,7 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
               <button
                 onClick={handleUpload}
                 disabled={uploading || !targetColumn}
-                className="btn-glow-cyan px-6 py-2.5 text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="btn-primary px-5 py-2 text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {uploading ? (
                   <>
@@ -354,15 +374,15 @@ export const DatasetUploadPanel: React.FC<DatasetUploadPanelProps> = ({ onDatase
 
         {/* Notifications */}
         {errorMsg && (
-          <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-2.5 font-mono shadow-[0_0_15px_rgba(244,63,94,0.1)]">
-            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2.5 font-mono">
+            <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {successMsg && (
-          <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-xs text-emerald-200 flex items-center gap-2.5 font-mono shadow-[0_0_15px_rgba(16,185,129,0.1)]">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2.5 font-mono">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{successMsg}</span>
           </div>
         )}

@@ -29,6 +29,7 @@ class DatasetSplits:
     target_name: str
     num_samples: int
     num_features: int
+    task_type: str = "classification"
 
 
 class TabularPreprocessor:
@@ -90,12 +91,15 @@ def load_starter_tabular_dataset(
                 feature_cols = registry["feature_columns"]
                 X = df[feature_cols].values.astype(np.float64)
 
-                # Decode target: handle categorical string labels (e.g. 'drizzle', 'rain', 'sun')
+                # Decode target: handle regression vs classification
+                task_type = registry.get("task_type", "classification")
                 y_series = df[target_col]
-                if not pd.api.types.is_numeric_dtype(y_series) or registry.get("class_labels"):
+                if task_type == "regression":
+                    y = y_series.values.astype(np.float64)
+                elif not pd.api.types.is_numeric_dtype(y_series):
                     class_labels = registry.get("class_labels", [])
                     if class_labels:
-                        label_map = {lbl: idx for idx, lbl in enumerate(class_labels)}
+                        label_map = {str(lbl): idx for idx, lbl in enumerate(class_labels)}
                         y = y_series.astype(str).map(label_map).fillna(0).values.astype(int)
                     else:
                         unique_classes = sorted(y_series.dropna().unique())
@@ -107,19 +111,25 @@ def load_starter_tabular_dataset(
                 feature_names = feature_cols
                 target_name = target_col
 
-                # Safe stratification: only stratify if all classes have >= 2 samples
-                val_counts = pd.Series(y).value_counts()
-                can_stratify = len(val_counts) > 1 and int(val_counts.min()) >= 2
-                strat = y if can_stratify else None
+                # Safe stratification: only stratify for classification when all classes have >= 2 samples
+                if task_type == "regression":
+                    strat = None
+                else:
+                    val_counts = pd.Series(y).value_counts()
+                    can_stratify = len(val_counts) > 1 and int(val_counts.min()) >= 2
+                    strat = y if can_stratify else None
 
                 X_temp, X_test, y_temp, y_test = train_test_split(
                     X, y, test_size=test_size, random_state=random_state, stratify=strat
                 )
                 adjusted_val_size = val_size / (1.0 - test_size)
-                
-                val_counts_temp = pd.Series(y_temp).value_counts()
-                can_stratify_val = len(val_counts_temp) > 1 and int(val_counts_temp.min()) >= 2
-                strat_val = y_temp if can_stratify_val else None
+
+                if task_type == "regression":
+                    strat_val = None
+                else:
+                    val_counts_temp = pd.Series(y_temp).value_counts()
+                    can_stratify_val = len(val_counts_temp) > 1 and int(val_counts_temp.min()) >= 2
+                    strat_val = y_temp if can_stratify_val else None
 
                 X_train, X_val, y_train, y_val = train_test_split(
                     X_temp, y_temp, test_size=adjusted_val_size,
@@ -141,7 +151,8 @@ def load_starter_tabular_dataset(
                     feature_names=feature_names,
                     target_name=target_name,
                     num_samples=len(X),
-                    num_features=X.shape[1]
+                    num_features=X.shape[1],
+                    task_type=task_type
                 )
         except Exception as exc:
             import logging
